@@ -12,7 +12,6 @@ import {
   isValidAssetDataUrl,
   onAuthStateChanged,
   OperationType,
-  OWNER_ADMIN_EMAIL,
   serverTimestamp,
   setDoc,
   signInWithPopup,
@@ -714,7 +713,7 @@ function render(): void {
         </div>
         <p class="admin-gate-kicker">PROTECTED ROUTE</p>
         <h1>Admin Login</h1>
-        <p class="admin-gate-copy">Sign in with Google using the authorized owner account (<strong>${escapeHtml(OWNER_ADMIN_EMAIL)}</strong>) to manage your profile picture and site favicon.</p>
+        <p class="admin-gate-copy">Sign in with an authorized admin Google account to manage your profile picture and site favicon.</p>
         ${
           state.authError
             ? `<p class="admin-notice is-error" role="alert">${escapeHtml(state.authError)}</p>`
@@ -743,7 +742,7 @@ function render(): void {
         <p class="admin-gate-kicker">ACCESS DENIED</p>
         <h1>Admin Access Restricted</h1>
         <p class="admin-gate-copy">
-          Signed in as <strong>${escapeHtml(state.user?.email || 'unknown')}</strong>. Only <strong>${escapeHtml(OWNER_ADMIN_EMAIL)}</strong> is authorized to access this admin panel.
+          Signed in as <strong>${escapeHtml(state.user?.email || 'unknown')}</strong>. This Google account is not authorized to access the admin panel.
         </p>
         ${
           state.authError

@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. **Strict Asset Slot Allowlist**: Only two documents may ever exist or be read under `/siteAssets/{assetId}`: `profilePicture` and `favicon`. All other document IDs are rejected.
 2. **No Collection Enumeration (`list`)**: `allow list: if false;` on `/siteAssets`. Clients always fetch `siteAssets/profilePicture` and `siteAssets/favicon` directly via `getDoc`.
-3. **Exclusive Owner Admin Writes Only**: Creating, updating, or deleting `/siteAssets/{assetId}` requires a Google-authenticated user with `request.auth.token.email_verified == true` AND `request.auth.token.email.lower() == 'meinkxun@gmail.com'`. No other account can write or delete.
+3. **Exclusive Owner Admin Writes Only**: Creating, updating, or deleting `/siteAssets/{assetId}` requires a Google-authenticated user with `request.auth.token.email_verified == true` AND `request.auth.token.email.lower() in ['meinkxun@gmail.com', 'prashant260208@gmail.com']`. No other account can write or delete.
 4. **Immutable `assetType` & Identity Integrity**: `incoming().assetType` must equal the path `assetId` and cannot change on update; `incoming().updatedBy` must strictly equal `request.auth.uid`.
 5. **Temporal Integrity**: `incoming().updatedAt` must strictly equal `request.time` (server timestamp).
 6. **Strict Schema & Payload Bounds**: No shadow fields (`hasAll` + `hasOnly` on create, `affectedKeys().hasOnly(...)` on update). `dataUrl` must match the raster image data-URL regex and be bounded to `<= 520000` characters (`<= 150000` for `favicon`).

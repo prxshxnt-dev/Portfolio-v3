@@ -64,7 +64,7 @@
   "firestore": {
     "/siteAssets/{assetId}": {
       "schema": { "$ref": "#/entities/SiteAsset" },
-      "description": "Publicly readable single-document site assets (profilePicture, favicon) writable exclusively by verified owner meinkxun@gmail.com."
+      "description": "Publicly readable single-document site assets (profilePicture, favicon) writable exclusively by verified admins (meinkxun@gmail.com, prashant260208@gmail.com)."
     }
   }
 }

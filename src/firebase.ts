@@ -19,7 +19,10 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-export const OWNER_ADMIN_EMAIL = 'meinkxun@gmail.com';
+export const ADMIN_EMAILS: readonly string[] = [
+  'meinkxun@gmail.com',
+  'prashant260208@gmail.com',
+];
 
 export type SiteAssetId = 'profilePicture' | 'favicon';
 
@@ -183,7 +186,7 @@ export function isAuthorizedAdmin(user: User | null): boolean {
     user &&
       user.emailVerified &&
       typeof user.email === 'string' &&
-      user.email.toLowerCase() === OWNER_ADMIN_EMAIL.toLowerCase()
+      ADMIN_EMAILS.includes(user.email.toLowerCase())
   );
 }
 

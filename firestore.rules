@@ -27,11 +27,14 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // Exclusive admin access strictly for meinkxun@gmail.com only
+    // Exclusive admin access strictly for authorized owner emails only
     function isAdmin() {
       return isVerifiedUser() &&
         request.auth.token.email is string &&
-        request.auth.token.email.lower() == 'meinkxun@gmail.com';
+        request.auth.token.email.lower() in [
+          'meinkxun@gmail.com',
+          'prashant260208@gmail.com'
+        ];
     }
 
     function isValidMimeAndDataUrl(data, assetId) {
@@ -92,7 +95,7 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
-    // Site assets: profilePicture and favicon (no PII; public single-doc get, exclusive owner writes)
+    // Site assets: profilePicture and favicon (no PII; public single-doc get, authorized admin writes)
     match /siteAssets/{assetId} {
       allow get: if isValidAssetId(assetId);
       allow list: if false;
