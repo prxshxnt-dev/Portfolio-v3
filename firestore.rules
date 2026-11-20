@@ -1,0 +1,121 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidAssetId(assetId) {
+      return assetId in ['profilePicture', 'favicon'];
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Exclusive admin access strictly for meinkxun@gmail.com only
+    function isAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'meinkxun@gmail.com';
+    }
+
+    function isValidMimeAndDataUrl(data, assetId) {
+      let maxDataLen = assetId == 'favicon' ? 150000 : 520000;
+      let isProfile = assetId == 'profilePicture';
+      let validProfileMime = data.mimeType in ['image/png', 'image/jpeg', 'image/webp'];
+      let validFaviconMime = data.mimeType in [
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+        'image/x-icon',
+        'image/vnd.microsoft.icon'
+      ];
+      let validProfileDataUrl = data.dataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$');
+      let validFaviconDataUrl = data.dataUrl.matches('^data:image/(png|jpeg|webp|x-icon|vnd\\.microsoft\\.icon);base64,[A-Za-z0-9+/=]+$');
+      return data.mimeType is string &&
+        data.mimeType.size() <= 40 &&
+        data.dataUrl is string &&
+        data.dataUrl.size() >= 20 &&
+        data.dataUrl.size() <= maxDataLen &&
+        (isProfile ? (validProfileMime && validProfileDataUrl) : (validFaviconMime && validFaviconDataUrl));
+    }
+
+    function isValidSiteAsset(data, assetId) {
+      let maxDataLen = assetId == 'favicon' ? 150000 : 520000;
+      return data.keys().hasAll([
+          'assetType',
+          'dataUrl',
+          'mimeType',
+          'fileName',
+          'byteSize',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'assetType',
+          'dataUrl',
+          'mimeType',
+          'fileName',
+          'byteSize',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.assetType is string &&
+        data.assetType == assetId &&
+        isValidMimeAndDataUrl(data, assetId) &&
+        data.fileName is string &&
+        data.fileName.size() >= 1 &&
+        data.fileName.size() <= 160 &&
+        data.byteSize is int &&
+        data.byteSize >= 1 &&
+        data.byteSize <= maxDataLen &&
+        data.updatedBy is string &&
+        data.updatedBy.size() >= 1 &&
+        data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    // Site assets: profilePicture and favicon (no PII; public single-doc get, exclusive owner writes)
+    match /siteAssets/{assetId} {
+      allow get: if isValidAssetId(assetId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidAssetId(assetId)
+        && isValidSiteAsset(incoming(), assetId)
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidAssetId(assetId)
+        && isValidSiteAsset(incoming(), assetId)
+        && incoming().assetType == existing().assetType
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'dataUrl',
+          'mimeType',
+          'fileName',
+          'byteSize',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser()
+        && isValidAssetId(assetId)
+        && isAdmin();
+    }
+  }
+}

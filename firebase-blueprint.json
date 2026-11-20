@@ -1,0 +1,70 @@
+{
+  "entities": {
+    "SiteAsset": {
+      "title": "SiteAsset",
+      "description": "A globally persisted visual site asset managed via /admin (either profilePicture or favicon).",
+      "type": "object",
+      "properties": {
+        "assetType": {
+          "type": "string",
+          "enum": ["profilePicture", "favicon"],
+          "description": "Asset slot identifier matching the document ID."
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 520000,
+          "pattern": "^data:image/(png|jpeg|webp|x-icon|vnd\\.microsoft\\.icon);base64,[A-Za-z0-9+/=]+$",
+          "description": "Base64-encoded optimized image data URL."
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/x-icon",
+            "image/vnd.microsoft.icon"
+          ],
+          "description": "MIME type of the persisted image."
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Original uploaded file name."
+        },
+        "byteSize": {
+          "type": "number",
+          "description": "Encoded payload length in bytes (1..520000)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Authenticated admin UID that saved this asset."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last save (validated against request.time)."
+        }
+      },
+      "required": [
+        "assetType",
+        "dataUrl",
+        "mimeType",
+        "fileName",
+        "byteSize",
+        "updatedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/siteAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/SiteAsset" },
+      "description": "Publicly readable single-document site assets (profilePicture, favicon) writable exclusively by verified owner meinkxun@gmail.com."
+    }
+  }
+}

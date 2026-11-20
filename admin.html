@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en" class="fJfFLG_variable">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#f7f4f0" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#171716" media="(prefers-color-scheme: dark)" />
+  <title>Admin — Prashant Kumar</title>
+  <link rel="preload" href="/_next/static/immutable/media/237858b39a32779d-s.p.1ii7211jqpzi_.woff2" as="font" crossorigin="" type="font/woff2" />
+  <link rel="stylesheet" href="/_next/static/immutable/chunks/3wzhiz_0_ab23.css" />
+  <style>
+    .admin-shell {
+      min-height: 100svh;
+      display: flex;
+      flex-direction: column;
+      background: var(--sc-canvas);
+      color: var(--sc-ink);
+    }
+
+    .admin-topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      border-bottom: 1px solid var(--line);
+      background: var(--sc-canvas);
+    }
+
+    .admin-topbar-inner {
+      width: min(calc(100% - clamp(32px, 8vw, 120px)), 1080px);
+      margin-inline: auto;
+      min-height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-block: 12px;
+      flex-wrap: wrap;
+    }
+
+    .admin-brand {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 20px;
+      letter-spacing: -0.04em;
+    }
+
+    .admin-brand-divider {
+      color: var(--sc-ink-soft);
+      font-weight: 400;
+    }
+
+    .admin-brand-section {
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--sc-ink-soft);
+    }
+
+    .admin-topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .admin-user-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .admin-user-email {
+      font-size: 13px;
+      color: var(--sc-ink-soft);
+      max-width: 220px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .admin-main {
+      width: min(calc(100% - clamp(32px, 8vw, 120px)), 1080px);
+      margin-inline: auto;
+      padding-block: clamp(40px, 6vw, 72px) 96px;
+      flex: 1;
+    }
+
+    .admin-gate {
+      max-width: 460px;
+      margin: clamp(32px, 8vh, 88px) auto 0;
+      padding: 36px 32px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--sc-surface);
+    }
+
+    .admin-lock-mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--sc-canvas);
+      display: grid;
+      place-items: center;
+      margin-bottom: 20px;
+    }
+
+    .admin-gate-kicker {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--sc-ink-soft);
+      margin: 0 0 8px;
+    }
+
+    .admin-gate h1,
+    .admin-intro h1 {
+      font-size: clamp(32px, 4.5vw, 48px);
+      line-height: 1.04;
+      letter-spacing: -0.035em;
+      font-weight: 700;
+      margin: 0;
+    }
+
+    .admin-gate-copy {
+      margin: 14px 0 24px;
+      font-size: 15px;
+      line-height: 1.55;
+      color: var(--sc-ink-soft);
+    }
+
+    .admin-gate-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 20px;
+    }
+
+    .admin-intro {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 24px;
+      flex-wrap: wrap;
+      padding-bottom: 28px;
+      margin-bottom: 32px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .admin-intro-copy {
+      max-width: 38ch;
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--sc-ink-soft);
+    }
+
+    .admin-loading-line {
+      color: var(--sc-ink-soft);
+      font-size: 15px;
+    }
+
+    .admin-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
+      align-items: start;
+    }
+
+    .admin-card {
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--sc-surface);
+      padding: 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .admin-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .admin-card h2 {
+      font-size: 24px;
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      margin: 0 0 6px;
+    }
+
+    .admin-card-sub {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.45;
+      color: var(--sc-ink-soft);
+    }
+
+    .admin-state-tag {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--sc-ink-soft);
+      border: 1px solid var(--line);
+      background: var(--sc-canvas);
+      border-radius: 6px;
+      padding: 4px 8px;
+      white-space: nowrap;
+    }
+
+    .admin-state-tag.is-pending {
+      color: var(--sc-canvas);
+      background: var(--sc-ink);
+      border-color: var(--sc-ink);
+    }
+
+    .admin-profile-previews,
+    .admin-favicon-previews {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      padding: 16px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--sc-canvas);
+    }
+
+    .admin-favicon-previews {
+      grid-template-columns: 1.45fr 0.85fr;
+      align-items: center;
+    }
+
+    .admin-preview-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .admin-preview-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--sc-ink-soft);
+    }
+
+    .admin-portrait-frame {
+      width: 100%;
+      max-width: 152px;
+      aspect-ratio: 20 / 23;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      background: var(--surface-strong);
+    }
+
+    .admin-portrait-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .admin-portrait-frame.is-grayscale img {
+      filter: grayscale(1);
+    }
+
+    .admin-browser-tab {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--sc-surface);
+      min-width: 0;
+    }
+
+    .admin-tab-icon {
+      width: 18px;
+      height: 18px;
+      border-radius: 3px;
+      object-fit: contain;
+      flex-shrink: 0;
+    }
+
+    .admin-tab-title {
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .admin-tab-close {
+      font-size: 15px;
+      line-height: 1;
+      color: var(--sc-ink-soft);
+      flex-shrink: 0;
+    }
+
+    .admin-favicon-tile {
+      width: 64px;
+      height: 64px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--sc-surface);
+      display: grid;
+      place-items: center;
+      padding: 10px;
+    }
+
+    .admin-favicon-tile img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    .admin-meta-line {
+      margin: 0;
+      font-size: 13px;
+      color: var(--sc-ink-soft);
+      overflow-wrap: anywhere;
+    }
+
+    .admin-meta-line strong {
+      color: var(--sc-ink);
+      font-weight: 600;
+    }
+
+    .admin-dropzone {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 16px 18px;
+      border: 1.5px dashed var(--line);
+      border-radius: 12px;
+      background: var(--sc-canvas);
+      cursor: pointer;
+      transition: border-color 0.18s ease, background-color 0.18s ease;
+    }
+
+    .admin-dropzone:hover,
+    .admin-dropzone.is-dragover {
+      border-color: var(--sc-ink);
+      background: var(--surface-strong);
+    }
+
+    .admin-dropzone.is-busy {
+      opacity: 0.6;
+      pointer-events: none;
+    }
+
+    .admin-dropzone input[type="file"] {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .admin-dropzone-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--sc-surface);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .admin-dropzone-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .admin-dropzone-copy strong {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--sc-ink);
+    }
+
+    .admin-dropzone-copy span {
+      font-size: 12px;
+      color: var(--sc-ink-soft);
+    }
+
+    .admin-notice {
+      margin: 0;
+      padding: 11px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      line-height: 1.45;
+      border: 1px solid var(--line);
+      background: var(--sc-canvas);
+    }
+
+    .admin-notice.is-ok {
+      border-color: var(--sc-ink);
+      color: var(--sc-ink);
+    }
+
+    .admin-notice.is-error {
+      border-color: #b42318;
+      color: #b42318;
+      background: rgba(180, 35, 24, 0.08);
+    }
+
+    :root[data-theme="dark"] .admin-notice.is-error {
+      border-color: #f97066;
+      color: #fda29b;
+      background: rgba(249, 112, 102, 0.12);
+    }
+
+    .admin-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      min-height: 42px;
+      align-items: center;
+    }
+
+    .admin-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 42px;
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    }
+
+    .admin-btn:active {
+      transform: scale(0.98);
+    }
+
+    .admin-btn-sm {
+      min-height: 36px;
+      padding: 6px 12px;
+      font-size: 13px;
+    }
+
+    .admin-btn-primary {
+      background: var(--sc-ink);
+      color: var(--sc-canvas);
+      border-color: var(--sc-ink);
+    }
+
+    .admin-btn-primary:hover {
+      opacity: 0.9;
+    }
+
+    .admin-btn-ghost {
+      background: transparent;
+      color: var(--sc-ink);
+      border-color: var(--line);
+    }
+
+    .admin-btn-ghost:hover {
+      background: var(--surface-strong);
+      border-color: var(--sc-ink-soft);
+    }
+
+    .admin-btn-danger {
+      background: #b42318;
+      color: #ffffff;
+      border-color: #b42318;
+    }
+
+    .admin-btn-danger:hover {
+      opacity: 0.92;
+    }
+
+    .admin-google-btn {
+      width: 100%;
+      min-height: 46px;
+    }
+
+    @media (max-width: 860px) {
+      .admin-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 520px) {
+      .admin-profile-previews,
+      .admin-favicon-previews {
+        grid-template-columns: 1fr;
+      }
+
+      .admin-gate {
+        padding: 28px 20px;
+      }
+
+      .admin-card {
+        padding: 20px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <script>
+    (function () {
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem('portfolio-theme') === 'dark' ? 'dark' : 'light';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    })();
+  </script>
+
+  <div class="admin-shell">
+    <header class="admin-topbar">
+      <div class="admin-topbar-inner">
+        <a href="/" class="admin-brand" aria-label="Prashant Kumar portfolio">
+          <span>Prashant</span>
+          <span class="admin-brand-divider" aria-hidden="true">/</span>
+          <span class="admin-brand-section">Admin</span>
+        </a>
+
+        <div class="admin-topbar-actions">
+          <div id="admin-user-bar" class="admin-user-bar"></div>
+          <a href="/" class="admin-btn admin-btn-ghost admin-btn-sm">View Portfolio &#8599;</a>
+          <button
+            type="button"
+            id="admin-theme-toggle"
+            class="icon-button"
+            aria-label="Toggle dark mode"
+            aria-pressed="false"
+            style="width:36px;height:36px"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="admin-root" class="admin-main" aria-live="polite"></main>
+  </div>
+
+  <script src="/public-gen/site-assets.js" defer></script>
+  <script src="/public-gen/admin-app.js" defer></script>
+</body>
+</html>
