@@ -59,12 +59,192 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "ProjectsIndex": {
+      "title": "ProjectsIndex",
+      "description": "Ordered manifest of active portfolio project IDs and deleted built-in project IDs.",
+      "type": "object",
+      "properties": {
+        "configType": {
+          "type": "string",
+          "enum": ["projectsIndex"],
+          "description": "Fixed config document type matching document ID."
+        },
+        "projectIds": {
+          "type": "array",
+          "description": "Ordered list of up to 20 active project IDs displayed on the portfolio."
+        },
+        "deletedDefaultIds": {
+          "type": "array",
+          "description": "Bounded list (<= 10) of built-in default project IDs hidden/deleted by admin."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Authenticated admin UID that updated the index."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp validated against request.time."
+        }
+      },
+      "required": [
+        "configType",
+        "projectIds",
+        "deletedDefaultIds",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "A featured portfolio project folder with thumbnail, links, tech stack, and optional downloadable project file.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable project slug matching the document ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Project display title."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Short subtitle or category caption."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "description": "Concise 1-2 sentence overview shown in the study header."
+        },
+        "details": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4000,
+          "description": "Extended multi-paragraph project description."
+        },
+        "stack": {
+          "type": "array",
+          "description": "Bounded list (<= 16) of technology tags."
+        },
+        "outcome": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Optional impact or key outcome line."
+        },
+        "liveUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "pattern": "^(|https?://.+)$",
+          "description": "Optional live deployment URL."
+        },
+        "sourceUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "pattern": "^(|https?://.+)$",
+          "description": "Optional GitHub or source repository URL."
+        },
+        "demoUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "pattern": "^(|https?://.+)$",
+          "description": "Optional demo video or walkthrough URL."
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 360000,
+          "pattern": "^(|/assets/previews/[a-zA-Z0-9._\\-]+|data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+)$",
+          "description": "Preview thumbnail image (built-in preview path or optimized base64 image data URL)."
+        },
+        "thumbnailFileName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Uploaded thumbnail file name."
+        },
+        "projectFileUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 360000,
+          "pattern": "^(|https?://.+|data:(application/pdf|application/zip|application/x-zip-compressed|application/json|text/plain|text/markdown|application/octet-stream);base64,[A-Za-z0-9+/=]+)$",
+          "description": "Optional downloadable project file data URL or external HTTPS link."
+        },
+        "projectFileName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Original name of the attached project file."
+        },
+        "projectFileSize": {
+          "type": "number",
+          "description": "Encoded size of attached project file in bytes (0..360000)."
+        },
+        "isBuiltIn": {
+          "type": "boolean",
+          "description": "True if this project overrides one of the built-in portfolio projects."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Authenticated admin UID that saved this project."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp validated against request.time."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "summary",
+        "details",
+        "stack",
+        "outcome",
+        "liveUrl",
+        "sourceUrl",
+        "demoUrl",
+        "thumbnailUrl",
+        "thumbnailFileName",
+        "projectFileUrl",
+        "projectFileName",
+        "projectFileSize",
+        "isBuiltIn",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/siteAssets/{assetId}": {
       "schema": { "$ref": "#/entities/SiteAsset" },
       "description": "Publicly readable single-document site assets (profilePicture, favicon) writable exclusively by verified admins (meinkxun@gmail.com, prashant260208@gmail.com)."
+    },
+    "/portfolioConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ProjectsIndex" },
+      "description": "Publicly readable single-document portfolio configuration manifest (projectsIndex) writable exclusively by verified admins."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Publicly readable individual portfolio project documents (fetched by ID from projectsIndex; list disabled) writable exclusively by verified admins."
     }
   }
 }

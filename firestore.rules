@@ -19,6 +19,17 @@ service cloud.firestore {
       return assetId in ['profilePicture', 'favicon'];
     }
 
+    function isValidConfigId(configId) {
+      return configId == 'projectsIndex';
+    }
+
+    function isValidProjectId(projectId) {
+      return projectId is string &&
+        projectId.size() >= 1 &&
+        projectId.size() <= 64 &&
+        projectId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -95,6 +106,139 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
+    function isValidProjectsIndex(data, configId) {
+      return data.keys().hasAll([
+          'configType',
+          'projectIds',
+          'deletedDefaultIds',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'configType',
+          'projectIds',
+          'deletedDefaultIds',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.configType is string &&
+        data.configType == configId &&
+        data.projectIds is list &&
+        data.projectIds.size() <= 20 &&
+        (data.projectIds.size() == 0 || isValidProjectId(data.projectIds[0])) &&
+        data.deletedDefaultIds is list &&
+        data.deletedDefaultIds.size() <= 10 &&
+        (data.deletedDefaultIds.size() == 0 || isValidProjectId(data.deletedDefaultIds[0])) &&
+        data.updatedBy is string &&
+        data.updatedBy.size() >= 1 &&
+        data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isOptionalHttpUrl(val) {
+      return val is string &&
+        val.size() <= 500 &&
+        (val == '' || val.matches('^https?://.+'));
+    }
+
+    function isValidThumbnailUrl(val) {
+      return val is string &&
+        val.size() <= 360000 &&
+        (val == '' ||
+          val.matches('^/assets/previews/[a-zA-Z0-9._\\-]+$') ||
+          val.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function isValidProjectFileUrl(val) {
+      return val is string &&
+        val.size() <= 360000 &&
+        (val == '' ||
+          val.matches('^https?://.+') ||
+          val.matches('^data:(application/pdf|application/zip|application/x-zip-compressed|application/json|text/plain|text/markdown|application/octet-stream);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function isValidProject(data, projectId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'category',
+          'summary',
+          'details',
+          'stack',
+          'outcome',
+          'liveUrl',
+          'sourceUrl',
+          'demoUrl',
+          'thumbnailUrl',
+          'thumbnailFileName',
+          'projectFileUrl',
+          'projectFileName',
+          'projectFileSize',
+          'isBuiltIn',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'title',
+          'category',
+          'summary',
+          'details',
+          'stack',
+          'outcome',
+          'liveUrl',
+          'sourceUrl',
+          'demoUrl',
+          'thumbnailUrl',
+          'thumbnailFileName',
+          'projectFileUrl',
+          'projectFileName',
+          'projectFileSize',
+          'isBuiltIn',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.id is string &&
+        data.id == projectId &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 120 &&
+        data.category is string &&
+        data.category.size() >= 1 &&
+        data.category.size() <= 120 &&
+        data.summary is string &&
+        data.summary.size() >= 1 &&
+        data.summary.size() <= 600 &&
+        data.details is string &&
+        data.details.size() <= 4000 &&
+        data.stack is list &&
+        data.stack.size() <= 16 &&
+        (data.stack.size() == 0 || (data.stack[0] is string && data.stack[0].size() <= 60)) &&
+        data.outcome is string &&
+        data.outcome.size() <= 200 &&
+        isOptionalHttpUrl(data.liveUrl) &&
+        isOptionalHttpUrl(data.sourceUrl) &&
+        isOptionalHttpUrl(data.demoUrl) &&
+        isValidThumbnailUrl(data.thumbnailUrl) &&
+        data.thumbnailFileName is string &&
+        data.thumbnailFileName.size() <= 160 &&
+        isValidProjectFileUrl(data.projectFileUrl) &&
+        data.projectFileName is string &&
+        data.projectFileName.size() <= 160 &&
+        data.projectFileSize is int &&
+        data.projectFileSize >= 0 &&
+        data.projectFileSize <= 360000 &&
+        data.isBuiltIn is bool &&
+        data.updatedBy is string &&
+        data.updatedBy.size() >= 1 &&
+        data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
     // Site assets: profilePicture and favicon (no PII; public single-doc get, authorized admin writes)
     match /siteAssets/{assetId} {
       allow get: if isValidAssetId(assetId);
@@ -118,6 +262,67 @@ service cloud.firestore {
         && isAdmin();
       allow delete: if isVerifiedUser()
         && isValidAssetId(assetId)
+        && isAdmin();
+    }
+
+    // Portfolio configuration manifest (projectsIndex)
+    match /portfolioConfig/{configId} {
+      allow get: if isValidConfigId(configId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidConfigId(configId)
+        && isValidProjectsIndex(incoming(), configId)
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidConfigId(configId)
+        && isValidProjectsIndex(incoming(), configId)
+        && incoming().configType == existing().configType
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'projectIds',
+          'deletedDefaultIds',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser()
+        && isValidConfigId(configId)
+        && isAdmin();
+    }
+
+    // Featured portfolio projects (no PII; public single-doc get by ID, authorized admin writes)
+    match /projects/{projectId} {
+      allow get: if isValidProjectId(projectId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidProjectId(projectId)
+        && isValidProject(incoming(), projectId)
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidProjectId(projectId)
+        && isValidProject(incoming(), projectId)
+        && incoming().id == existing().id
+        && incoming().isBuiltIn == existing().isBuiltIn
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'category',
+          'summary',
+          'details',
+          'stack',
+          'outcome',
+          'liveUrl',
+          'sourceUrl',
+          'demoUrl',
+          'thumbnailUrl',
+          'thumbnailFileName',
+          'projectFileUrl',
+          'projectFileName',
+          'projectFileSize',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser()
+        && isValidProjectId(projectId)
         && isAdmin();
     }
   }

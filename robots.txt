@@ -2,4 +2,4 @@ User-Agent: *
 Allow: /
 Disallow: /api/
 
-Sitemap: https://www.aswinpanengal.me/sitemap.xml
+Sitemap: https://www.prashant.me/sitemap.xml

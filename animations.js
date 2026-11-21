@@ -1,6 +1,6 @@
 /* ============================================================================
    Portfolio Animations Runtime
-   Faithfully implements every animation & interaction from aswinpanengal.me
+   Faithfully implements every animation & interaction for Prashant's portfolio
    on top of the existing Prashant Kumar portfolio HTML & CSS without altering
    layout, design, or content.
    ============================================================================ */
@@ -1211,32 +1211,60 @@
     var section = document.getElementById('projects');
     if (!section) return;
 
-    var folders = Array.from(section.querySelectorAll('.project-folder'));
+    var grid = section.querySelector('.project-folder-grid');
     var panel = document.getElementById('project-details-panel');
     var toolbarTitle = panel ? panel.querySelector('.project-panel-toolbar > span') : null;
     var closeBtn = panel ? panel.querySelector('.project-panel-toolbar button') : null;
-    var studies = panel ? Array.from(panel.querySelectorAll('.project-study')) : [];
-
-    var studyMap = {
-      'jaks-case-study': panel ? panel.querySelector('.jaks-case-study') : null,
-      smartops: panel ? panel.querySelector('.smartops-act') : null,
-      resumelens: panel ? panel.querySelector('.study-resumelens') : null,
-      cris: panel ? panel.querySelector('.study-cris') : null,
-    };
 
     var selectedId = null;
 
-    function openFolder(id) {
+    function getFolders() {
+      return Array.from(section.querySelectorAll('.project-folder'));
+    }
+
+    function getStudies() {
+      return panel ? Array.from(panel.querySelectorAll('.project-study')) : [];
+    }
+
+    function tagBuiltInStudies() {
       if (!panel) return;
+      var legacy = {
+        'jaks-case-study': panel.querySelector('.jaks-case-study'),
+        smartops: panel.querySelector('.smartops-act'),
+        resumelens: panel.querySelector('.study-resumelens'),
+        cris: panel.querySelector('.study-cris'),
+      };
+      Object.keys(legacy).forEach(function (id) {
+        if (legacy[id] && !legacy[id].dataset.studyId) {
+          legacy[id].dataset.studyId = id;
+        }
+      });
+    }
+
+    function findStudy(id) {
+      if (!panel || !id) return null;
+      tagBuiltInStudies();
+      var studies = getStudies();
+      for (var i = 0; i < studies.length; i++) {
+        if (studies[i].dataset.studyId === id) return studies[i];
+      }
+      return null;
+    }
+
+    function openFolder(id) {
+      if (!panel || !id) return;
+      var activeStudy = findStudy(id);
+      if (!activeStudy) return;
+
       var same = selectedId === id;
       selectedId = id;
 
-      folders.forEach(function (btn) {
+      getFolders().forEach(function (btn) {
         btn.setAttribute('aria-expanded', String(btn.dataset.folderId === id));
       });
 
-      studies.forEach(function (art) {
-        art.hidden = art !== studyMap[id];
+      getStudies().forEach(function (art) {
+        art.hidden = art !== activeStudy;
       });
 
       if (toolbarTitle) {
@@ -1246,16 +1274,13 @@
       panel.setAttribute('aria-labelledby', id + '-title');
       panel.hidden = false;
 
-      var activeStudy = studyMap[id];
-      if (activeStudy) {
-        activeStudy.querySelectorAll('details').forEach(function (d) { d.open = true; });
-        if (!same && hasGsap() && !reduceMQ.matches) {
-          window.gsap.fromTo(
-            activeStudy,
-            { opacity: 0, y: 18 },
-            { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out', clearProps: 'transform,opacity' }
-          );
-        }
+      activeStudy.querySelectorAll('details').forEach(function (d) { d.open = true; });
+      if (!same && hasGsap() && !reduceMQ.matches) {
+        window.gsap.fromTo(
+          activeStudy,
+          { opacity: 0, y: 18 },
+          { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out', clearProps: 'transform,opacity' }
+        );
       }
 
       panel.focus({ preventScroll: true });
@@ -1265,35 +1290,66 @@
       });
     }
 
-    function closePanel() {
+    function closePanel(skipFocus) {
       if (!panel) return;
-      var returnBtn = selectedId ? section.querySelector('[data-folder-id="' + selectedId + '"]') : null;
+      var returnBtn =
+        selectedId
+          ? getFolders().find(function (b) { return b.dataset.folderId === selectedId; }) || null
+          : null;
       selectedId = null;
       panel.hidden = true;
       panel.removeAttribute('aria-labelledby');
-      folders.forEach(function (btn) { btn.setAttribute('aria-expanded', 'false'); });
-      studies.forEach(function (art) { art.hidden = true; });
-      if (returnBtn) returnBtn.focus();
+      getFolders().forEach(function (btn) { btn.setAttribute('aria-expanded', 'false'); });
+      getStudies().forEach(function (art) { art.hidden = true; });
+      if (!skipFocus && returnBtn) returnBtn.focus();
     }
 
-    folders.forEach(function (btn) {
-      btn.addEventListener('pointermove', function (e) {
+    if (grid) {
+      var activeLeanFolder = null;
+
+      grid.addEventListener('pointermove', function (e) {
         if (e.pointerType !== 'mouse' || reduceMQ.matches) return;
+        var btn = e.target instanceof Element ? e.target.closest('.project-folder') : null;
+        if (activeLeanFolder && activeLeanFolder !== btn) {
+          activeLeanFolder.style.setProperty('--folder-lean', '0deg');
+        }
+        activeLeanFolder = btn;
+        if (!btn) return;
         var rect = btn.getBoundingClientRect();
-        var lean = ((e.clientX - rect.left) / rect.width - 0.5) * 10;
+        var lean = ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 10;
         btn.style.setProperty('--folder-lean', lean.toFixed(2) + 'deg');
       });
-      btn.addEventListener('pointerleave', function () {
-        btn.style.setProperty('--folder-lean', '0deg');
+
+      grid.addEventListener('pointerleave', function () {
+        if (activeLeanFolder) {
+          activeLeanFolder.style.setProperty('--folder-lean', '0deg');
+          activeLeanFolder = null;
+        }
       });
-      btn.addEventListener('click', function () {
+
+      grid.addEventListener('click', function (e) {
+        var btn = e.target instanceof Element ? e.target.closest('.project-folder') : null;
+        if (!btn || !btn.dataset.folderId) return;
         openFolder(btn.dataset.folderId);
       });
-    });
+    }
 
     if (closeBtn) {
-      closeBtn.addEventListener('click', closePanel);
+      closeBtn.addEventListener('click', function () { closePanel(false); });
     }
+
+    tagBuiltInStudies();
+
+    // Allow dynamic project updates from site-assets.js without breaking open state or animations
+    window.__PORTFOLIO_REFRESH_PROJECTS__ = function () {
+      tagBuiltInStudies();
+      if (selectedId && !findStudy(selectedId)) {
+        closePanel(true);
+      } else if (selectedId) {
+        var stillFolder = getFolders().some(function (b) { return b.dataset.folderId === selectedId; });
+        if (!stillFolder) closePanel(true);
+      }
+    };
 
     // SmartOps Architecture Route Switcher (CSV vs PDF)
     var exhibit = section.querySelector('.architecture-exhibit');

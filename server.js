@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -6,6 +7,608 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const ROOT_DIR = __dirname;
+const DATA_DIR = path.join(ROOT_DIR, 'data');
+const ASSETS_STORE_PATH = path.join(DATA_DIR, 'site-assets.json');
+const PROJECTS_STORE_PATH = path.join(DATA_DIR, 'projects.json');
+
+// Admin password authentication config (never exposed to frontend)
+const ADMIN_PASSWORD_VALUE = process.env.ADMIN_PASSWORD || 'meinkxun5022';
+const ADMIN_SESSION_SECRET =
+  process.env.ADMIN_SESSION_SECRET ||
+  crypto
+    .createHash('sha256')
+    .update(`${ROOT_DIR}:${ADMIN_PASSWORD_VALUE}:portfolio-admin-session-v1`)
+    .digest('hex');
+const SESSION_COOKIE_NAME = 'portfolio_admin_session';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+const BUILT_IN_PROJECT_IDS = ['jaks-case-study', 'smartops', 'resumelens', 'cris'];
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const SERVER_ASSET_RULES = {
+  profilePicture: {
+    maxDataLen: 520000,
+    allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp']),
+    dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+  },
+  favicon: {
+    maxDataLen: 150000,
+    allowedMimes: new Set([
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'image/x-icon',
+      'image/vnd.microsoft.icon',
+    ]),
+    dataUrlPattern:
+      /^data:image\/(png|jpeg|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/,
+  },
+};
+
+const PROJECT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const THUMBNAIL_RE =
+  /^(\/assets\/previews\/[a-zA-Z0-9._-]+|data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+)$/;
+const PROJECT_FILE_RE =
+  /^(https?:\/\/.+|data:(application\/pdf|application\/zip|application\/x-zip-compressed|application\/json|text\/plain|text\/markdown|application\/octet-stream);base64,[A-Za-z0-9+/=]+)$/;
+
+const loginAttempts = new Map();
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const RATE_LIMIT_MAX_FAILS = 10;
+
+function sha256Buffer(value) {
+  return crypto.createHash('sha256').update(String(value)).digest();
+}
+
+function verifyAdminPassword(candidate) {
+  if (typeof candidate !== 'string' || candidate.length === 0 || candidate.length > 256) {
+    return false;
+  }
+  return crypto.timingSafeEqual(sha256Buffer(candidate), sha256Buffer(ADMIN_PASSWORD_VALUE));
+}
+
+function signSessionToken() {
+  const payloadObj = {
+    role: 'admin',
+    method: 'password',
+    iat: Date.now(),
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+  return `${payloadB64}.${sig}`;
+}
+
+function verifySessionToken(token) {
+  if (typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, providedSig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+  const a = Buffer.from(providedSig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (
+      parsed &&
+      parsed.role === 'admin' &&
+      parsed.method === 'password' &&
+      typeof parsed.exp === 'number' &&
+      parsed.exp > Date.now()
+    ) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function parseCookies(cookieHeader) {
+  const out = Object.create(null);
+  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key && !FORBIDDEN_KEYS.has(key)) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function extractSessionAuth(req) {
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    return { token: authHeader.slice(7).trim(), viaCookie: false };
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  return { token: cookies[SESSION_COOKIE_NAME] || null, viaCookie: true };
+}
+
+function verifySameOriginOrHeader(req) {
+  if (req.headers['x-requested-with'] === 'XMLHttpRequest') {
+    return true;
+  }
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  try {
+    return new URL(origin).host === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
+function requirePasswordAdmin(req, res, next) {
+  const { token, viaCookie } = extractSessionAuth(req);
+  if (viaCookie && req.method !== 'GET' && !verifySameOriginOrHeader(req)) {
+    return res.status(403).json({ error: 'Cross-origin request rejected.' });
+  }
+  const session = verifySessionToken(token);
+  if (!session) {
+    return res.status(401).json({ error: 'Unauthorized admin session.' });
+  }
+  req.adminSession = session;
+  return next();
+}
+
+function readJsonStore(filePath, fallback) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStore(filePath, store) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmpPath = `${filePath}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+  fs.renameSync(tmpPath, filePath);
+}
+
+function readAssetsStore() {
+  return readJsonStore(ASSETS_STORE_PATH, {});
+}
+
+function writeAssetsStore(store) {
+  writeJsonStore(ASSETS_STORE_PATH, store);
+}
+
+function readProjectsStore() {
+  const raw = readJsonStore(PROJECTS_STORE_PATH, null);
+  if (!raw || typeof raw !== 'object') {
+    return { index: null, projects: {} };
+  }
+  return {
+    index: raw.index && typeof raw.index === 'object' ? raw.index : null,
+    projects: raw.projects && typeof raw.projects === 'object' ? raw.projects : {},
+  };
+}
+
+function writeProjectsStore(store) {
+  writeJsonStore(PROJECTS_STORE_PATH, store);
+}
+
+function isValidProjectId(id) {
+  return typeof id === 'string' && !FORBIDDEN_KEYS.has(id) && PROJECT_ID_RE.test(id);
+}
+
+function isValidOptionalHttpUrl(val) {
+  if (typeof val !== 'string' || val.length > 500) return false;
+  if (val === '') return true;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function validateAndSanitizeProject(projectId, body) {
+  if (!isValidProjectId(projectId)) {
+    return { error: 'Invalid project ID.' };
+  }
+  const src = body && typeof body === 'object' ? body : {};
+  const title = typeof src.title === 'string' ? src.title.trim() : '';
+  const category = typeof src.category === 'string' ? src.category.trim() : '';
+  const summary = typeof src.summary === 'string' ? src.summary.trim() : '';
+  const details = typeof src.details === 'string' ? src.details : '';
+  const outcome = typeof src.outcome === 'string' ? src.outcome.trim() : '';
+  const liveUrl = typeof src.liveUrl === 'string' ? src.liveUrl.trim() : '';
+  const sourceUrl = typeof src.sourceUrl === 'string' ? src.sourceUrl.trim() : '';
+  const demoUrl = typeof src.demoUrl === 'string' ? src.demoUrl.trim() : '';
+  const thumbnailUrl = typeof src.thumbnailUrl === 'string' ? src.thumbnailUrl.trim() : '';
+  const thumbnailFileName =
+    typeof src.thumbnailFileName === 'string' ? src.thumbnailFileName.trim() : '';
+  const projectFileUrl =
+    typeof src.projectFileUrl === 'string' ? src.projectFileUrl.trim() : '';
+  const projectFileName =
+    typeof src.projectFileName === 'string' ? src.projectFileName.trim() : '';
+  const projectFileSize =
+    typeof src.projectFileSize === 'number' && Number.isInteger(src.projectFileSize)
+      ? src.projectFileSize
+      : projectFileUrl
+        ? projectFileUrl.length
+        : 0;
+  const stack = Array.isArray(src.stack)
+    ? src.stack.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean)
+    : [];
+
+  if (!title || title.length > 120) {
+    return { error: 'Project title is required (max 120 characters).' };
+  }
+  if (!category || category.length > 120) {
+    return { error: 'Category / subtitle is required (max 120 characters).' };
+  }
+  if (!summary || summary.length > 600) {
+    return { error: 'Short summary is required (max 600 characters).' };
+  }
+  if (details.length > 4000) {
+    return { error: 'Detailed description exceeds 4000 characters.' };
+  }
+  if (stack.length > 16 || stack.some((s) => s.length > 60)) {
+    return { error: 'Tech stack allows up to 16 tags (max 60 chars each).' };
+  }
+  if (outcome.length > 200) {
+    return { error: 'Outcome exceeds 200 characters.' };
+  }
+  if (!isValidOptionalHttpUrl(liveUrl)) {
+    return { error: 'Live App URL must start with https:// or http://.' };
+  }
+  if (!isValidOptionalHttpUrl(sourceUrl)) {
+    return { error: 'Source URL must start with https:// or http://.' };
+  }
+  if (!isValidOptionalHttpUrl(demoUrl)) {
+    return { error: 'Demo URL must start with https:// or http://.' };
+  }
+  if (
+    thumbnailUrl.length > 360000 ||
+    (thumbnailUrl !== '' && !THUMBNAIL_RE.test(thumbnailUrl))
+  ) {
+    return { error: 'Thumbnail image is invalid or exceeds 350 KB.' };
+  }
+  if (thumbnailFileName.length > 160) {
+    return { error: 'Thumbnail file name is too long.' };
+  }
+  if (
+    projectFileUrl.length > 360000 ||
+    (projectFileUrl !== '' &&
+      !(
+        (projectFileUrl.startsWith('http://') || projectFileUrl.startsWith('https://'))
+          ? isValidOptionalHttpUrl(projectFileUrl)
+          : PROJECT_FILE_RE.test(projectFileUrl)
+      ))
+  ) {
+    return { error: 'Project file must be a valid HTTPS link or supported file under 350 KB.' };
+  }
+  if (projectFileName.length > 160) {
+    return { error: 'Project file name is too long.' };
+  }
+  if (projectFileSize < 0 || projectFileSize > 360000) {
+    return { error: 'Project file size is out of bounds.' };
+  }
+
+  return {
+    record: {
+      id: projectId,
+      title,
+      category,
+      summary,
+      details,
+      stack,
+      outcome,
+      liveUrl,
+      sourceUrl,
+      demoUrl,
+      thumbnailUrl,
+      thumbnailFileName,
+      projectFileUrl,
+      projectFileName,
+      projectFileSize,
+      isBuiltIn: BUILT_IN_PROJECT_IDS.includes(projectId),
+      updatedAtMs: Date.now(),
+    },
+  };
+}
+
+app.use('/api', express.json({ limit: '1.5mb' }));
+
+app.post('/api/admin/login', (req, res) => {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  const entry = loginAttempts.get(ip);
+  if (entry && entry.resetAt > now && entry.count >= RATE_LIMIT_MAX_FAILS) {
+    return res.status(429).json({
+      error: 'Too many failed password attempts. Please wait a few minutes and try again.',
+    });
+  }
+
+  const password = req.body && typeof req.body.password === 'string' ? req.body.password : '';
+  if (!verifyAdminPassword(password)) {
+    const nextCount = entry && entry.resetAt > now ? entry.count + 1 : 1;
+    loginAttempts.set(ip, {
+      count: nextCount,
+      resetAt: entry && entry.resetAt > now ? entry.resetAt : now + RATE_LIMIT_WINDOW_MS,
+    });
+    return res.status(401).json({ error: 'Incorrect admin password.' });
+  }
+
+  loginAttempts.delete(ip);
+  const token = signSessionToken();
+  const isSecure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const cookieAttrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+    isSecure ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax',
+  ];
+  res.setHeader('Set-Cookie', cookieAttrs.join('; '));
+  return res.json({ ok: true, method: 'password', token });
+});
+
+app.get('/api/admin/session', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const { token } = extractSessionAuth(req);
+  const session = verifySessionToken(token);
+  if (!session) {
+    return res.status(401).json({ authenticated: false });
+  }
+  return res.json({ authenticated: true, method: session.method, exp: session.exp, token });
+});
+
+app.post('/api/admin/logout', (req, res) => {
+  const isSecure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const cookieAttrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    isSecure ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax',
+  ];
+  res.setHeader('Set-Cookie', cookieAttrs.join('; '));
+  return res.json({ ok: true });
+});
+
+app.get('/api/site-assets', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const store = readAssetsStore();
+  return res.json({
+    profilePicture: store.profilePicture || null,
+    favicon: store.favicon || null,
+  });
+});
+
+app.post('/api/admin/site-assets/:assetId', requirePasswordAdmin, (req, res) => {
+  const { assetId } = req.params;
+  const rules = SERVER_ASSET_RULES[assetId];
+  if (!rules) {
+    return res.status(400).json({ error: 'Unsupported asset slot.' });
+  }
+
+  const body = req.body || {};
+  const dataUrl = typeof body.dataUrl === 'string' ? body.dataUrl : '';
+  const mimeType = typeof body.mimeType === 'string' ? body.mimeType : '';
+  const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : '';
+
+  if (!rules.allowedMimes.has(mimeType)) {
+    return res.status(400).json({ error: `Unsupported image format (${mimeType}).` });
+  }
+  if (dataUrl.length < 20 || dataUrl.length > rules.maxDataLen || !rules.dataUrlPattern.test(dataUrl)) {
+    return res.status(400).json({ error: 'Encoded image is invalid or exceeds size limit.' });
+  }
+  if (!fileName || fileName.length > 160) {
+    return res.status(400).json({ error: 'Invalid file name.' });
+  }
+
+  const record = {
+    assetType: assetId,
+    dataUrl,
+    mimeType,
+    fileName,
+    byteSize: dataUrl.length,
+    updatedAtMs: Date.now(),
+  };
+
+  try {
+    const store = readAssetsStore();
+    store[assetId] = record;
+    writeAssetsStore(store);
+    return res.json({ ok: true, asset: record });
+  } catch (err) {
+    console.error('Failed to persist site asset:', err);
+    return res.status(500).json({ error: 'Could not save site asset on server.' });
+  }
+});
+
+app.delete('/api/admin/site-assets/:assetId', requirePasswordAdmin, (req, res) => {
+  const { assetId } = req.params;
+  if (!SERVER_ASSET_RULES[assetId]) {
+    return res.status(400).json({ error: 'Unsupported asset slot.' });
+  }
+  try {
+    const store = readAssetsStore();
+    store[assetId] = { resetAtMs: Date.now() };
+    writeAssetsStore(store);
+    return res.json({ ok: true, resetAtMs: store[assetId].resetAtMs });
+  } catch (err) {
+    console.error('Failed to reset site asset:', err);
+    return res.status(500).json({ error: 'Could not reset site asset on server.' });
+  }
+});
+
+// ---- Featured Projects API (Public read + Password-admin CRUD) ----
+
+app.get('/api/projects', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const store = readProjectsStore();
+  return res.json(store);
+});
+
+app.put('/api/admin/projects/:projectId', requirePasswordAdmin, (req, res) => {
+  const { projectId } = req.params;
+  const checked = validateAndSanitizeProject(projectId, req.body);
+  if (checked.error) {
+    return res.status(400).json({ error: checked.error });
+  }
+
+  try {
+    const store = readProjectsStore();
+    const currentIndex = store.index || {
+      projectIds: [...BUILT_IN_PROJECT_IDS],
+      deletedDefaultIds: [],
+      updatedAtMs: 0,
+    };
+
+    const nextIds = Array.isArray(currentIndex.projectIds)
+      ? currentIndex.projectIds.filter((id) => isValidProjectId(id))
+      : [...BUILT_IN_PROJECT_IDS];
+
+    if (!nextIds.includes(projectId)) {
+      if (nextIds.length >= 20) {
+        return res.status(400).json({ error: 'Maximum of 20 featured projects reached.' });
+      }
+      nextIds.push(projectId);
+    }
+
+    const nextDeleted = Array.isArray(currentIndex.deletedDefaultIds)
+      ? currentIndex.deletedDefaultIds.filter((id) => id !== projectId && BUILT_IN_PROJECT_IDS.includes(id))
+      : [];
+
+    const nowMs = Date.now();
+    checked.record.updatedAtMs = nowMs;
+    store.projects[projectId] = checked.record;
+    store.index = {
+      projectIds: nextIds,
+      deletedDefaultIds: nextDeleted,
+      updatedAtMs: nowMs,
+    };
+
+    writeProjectsStore(store);
+    return res.json({ ok: true, project: checked.record, index: store.index });
+  } catch (err) {
+    console.error('Failed to save project:', err);
+    return res.status(500).json({ error: 'Could not save project on server.' });
+  }
+});
+
+app.delete('/api/admin/projects/:projectId', requirePasswordAdmin, (req, res) => {
+  const { projectId } = req.params;
+  if (!isValidProjectId(projectId)) {
+    return res.status(400).json({ error: 'Invalid project ID.' });
+  }
+
+  try {
+    const store = readProjectsStore();
+    const currentIndex = store.index || {
+      projectIds: [...BUILT_IN_PROJECT_IDS],
+      deletedDefaultIds: [],
+      updatedAtMs: 0,
+    };
+
+    const nextIds = (Array.isArray(currentIndex.projectIds)
+      ? currentIndex.projectIds
+      : [...BUILT_IN_PROJECT_IDS]
+    ).filter((id) => id !== projectId && isValidProjectId(id));
+
+    const nextDeleted = Array.isArray(currentIndex.deletedDefaultIds)
+      ? currentIndex.deletedDefaultIds.filter((id) => BUILT_IN_PROJECT_IDS.includes(id))
+      : [];
+
+    if (BUILT_IN_PROJECT_IDS.includes(projectId) && !nextDeleted.includes(projectId)) {
+      nextDeleted.push(projectId);
+    }
+
+    const nowMs = Date.now();
+    store.projects[projectId] = { deletedAtMs: nowMs };
+    store.index = {
+      projectIds: nextIds,
+      deletedDefaultIds: nextDeleted,
+      updatedAtMs: nowMs,
+    };
+
+    writeProjectsStore(store);
+    return res.json({ ok: true, index: store.index });
+  } catch (err) {
+    console.error('Failed to delete project:', err);
+    return res.status(500).json({ error: 'Could not delete project on server.' });
+  }
+});
+
+app.put('/api/admin/projects-order', requirePasswordAdmin, (req, res) => {
+  const incomingIds = req.body && Array.isArray(req.body.projectIds) ? req.body.projectIds : null;
+  if (!incomingIds || incomingIds.length > 20 || incomingIds.some((id) => !isValidProjectId(id))) {
+    return res.status(400).json({ error: 'Invalid project order list.' });
+  }
+  const deduped = Array.from(new Set(incomingIds));
+  const incomingDeleted =
+    req.body && Array.isArray(req.body.deletedDefaultIds)
+      ? req.body.deletedDefaultIds.filter((id) => BUILT_IN_PROJECT_IDS.includes(id))
+      : null;
+
+  try {
+    const store = readProjectsStore();
+    const prevDeleted =
+      store.index && Array.isArray(store.index.deletedDefaultIds)
+        ? store.index.deletedDefaultIds.filter((id) => BUILT_IN_PROJECT_IDS.includes(id))
+        : [];
+
+    store.index = {
+      projectIds: deduped,
+      deletedDefaultIds: incomingDeleted ?? prevDeleted,
+      updatedAtMs: Date.now(),
+    };
+    writeProjectsStore(store);
+    return res.json({ ok: true, index: store.index });
+  } catch (err) {
+    console.error('Failed to reorder projects:', err);
+    return res.status(500).json({ error: 'Could not update project order.' });
+  }
+});
+
+app.post('/api/admin/projects/restore-defaults', requirePasswordAdmin, (req, res) => {
+  try {
+    const store = readProjectsStore();
+    const prevIds =
+      store.index && Array.isArray(store.index.projectIds)
+        ? store.index.projectIds.filter((id) => isValidProjectId(id))
+        : [];
+    const customIds = prevIds.filter((id) => !BUILT_IN_PROJECT_IDS.includes(id));
+
+    for (const defId of BUILT_IN_PROJECT_IDS) {
+      delete store.projects[defId];
+    }
+
+    const nextIds = [...BUILT_IN_PROJECT_IDS, ...customIds].slice(0, 20);
+    store.index = {
+      projectIds: nextIds,
+      deletedDefaultIds: [],
+      updatedAtMs: Date.now(),
+    };
+    writeProjectsStore(store);
+    return res.json({ ok: true, index: store.index });
+  } catch (err) {
+    console.error('Failed to restore default projects:', err);
+    return res.status(500).json({ error: 'Could not restore default projects.' });
+  }
+});
 
 // Serve local GSAP + ScrollTrigger bundle directly from node_modules (zero CDN dependency)
 app.use('/vendor/gsap', express.static(path.join(ROOT_DIR, 'node_modules/gsap/dist')));
@@ -160,7 +763,7 @@ app.use(
   })
 );
 
-// Protected /admin panel shell (authentication enforced via Firebase Auth + Firestore rules)
+// Protected /admin panel shell (authentication enforced via Firebase Auth + Firestore rules + server password session)
 app.get(['/admin', '/admin/'], (req, res) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   res.sendFile(path.join(ROOT_DIR, 'admin.html'));

@@ -22,6 +22,22 @@ import {
   type Timestamp,
   type User,
 } from './firebase';
+import {
+  BUILT_IN_PROJECT_IDS,
+  getDefaultProject,
+  isBuiltInProjectId,
+  isValidProjectFileUrl,
+  isValidProjectId,
+  isValidThumbnailUrl,
+  normalizeRawProject,
+  PROJECT_CONSTRAINTS,
+  resolveMergedProjects,
+  slugifyProjectId,
+  validateProjectPayload,
+  type PortfolioProject,
+  type ProjectsIndexState,
+  type RawProjectRecord,
+} from './projects-data';
 
 const DEFAULT_PROFILE_SRC = '/bg.jpg';
 
@@ -38,6 +54,7 @@ const CACHE_KEYS: Record<SiteAssetId, string> = {
   profilePicture: 'portfolio-asset-profilePicture',
   favicon: 'portfolio-asset-favicon',
 };
+const PROJECTS_CACHE_KEY = 'portfolio-projects-v1';
 
 interface SavedAssetState {
   dataUrl: string;
@@ -56,31 +73,116 @@ interface StagedImage {
   height: number;
 }
 
+interface ServerAssetSlot {
+  dataUrl?: string;
+  mimeType?: string;
+  fileName?: string;
+  byteSize?: number;
+  updatedAtMs?: number;
+  resetAtMs?: number;
+}
+
+interface ServerProjectsResponse {
+  index?: ProjectsIndexState | null;
+  projects?: Record<string, RawProjectRecord | null>;
+}
+
+interface ProjectDraft {
+  mode: 'create' | 'edit';
+  id: string;
+  isBuiltIn: boolean;
+  title: string;
+  category: string;
+  summary: string;
+  details: string;
+  stackInput: string;
+  outcome: string;
+  liveUrl: string;
+  sourceUrl: string;
+  demoUrl: string;
+  thumbnailUrl: string;
+  thumbnailFileName: string;
+  projectFileUrl: string;
+  projectFileName: string;
+  projectFileSize: number;
+}
+
 interface AdminState {
   authStatus: 'loading' | 'signed-out' | 'unauthorized' | 'authorized';
+  authMethod: 'google' | 'password' | null;
+  activeTab: 'identity' | 'projects';
   user: User | null;
+  // Held strictly in JS memory (never localStorage/sessionStorage); restored via HttpOnly cookie
+  passwordToken: string | null;
+  passwordAuthed: boolean;
+  firebaseReady: boolean;
+  passwordVisible: boolean;
   authError: string | null;
+  passwordError: string | null;
   authBusy: boolean;
+  passwordBusy: boolean;
   assetsLoading: boolean;
   saved: Record<SiteAssetId, SavedAssetState | null>;
   staged: Record<SiteAssetId, StagedImage | null>;
   busy: Record<SiteAssetId, boolean>;
   confirmReset: Record<SiteAssetId, boolean>;
   notice: Record<SiteAssetId, { kind: 'ok' | 'err'; text: string } | null>;
+  // Projects workspace state
+  projectsLoading: boolean;
+  projects: PortfolioProject[];
+  deletedDefaultIds: string[];
+  hasCustomProjectState: boolean;
+  projectDraft: ProjectDraft | null;
+  projectBusy: boolean;
+  projectUploadBusy: 'thumb' | 'file' | null;
+  confirmDeleteProjectId: string | null;
+  confirmRestoreDefaults: boolean;
+  projectNotice: { kind: 'ok' | 'err'; text: string } | null;
 }
 
 const state: AdminState = {
   authStatus: 'loading',
+  authMethod: null,
+  activeTab: 'identity',
   user: null,
+  passwordToken: null,
+  passwordAuthed: false,
+  firebaseReady: false,
+  passwordVisible: false,
   authError: null,
+  passwordError: null,
   authBusy: false,
+  passwordBusy: false,
   assetsLoading: false,
   saved: { profilePicture: null, favicon: null },
   staged: { profilePicture: null, favicon: null },
   busy: { profilePicture: false, favicon: false },
   confirmReset: { profilePicture: false, favicon: false },
   notice: { profilePicture: null, favicon: null },
+  projectsLoading: false,
+  projects: [],
+  deletedDefaultIds: [],
+  hasCustomProjectState: false,
+  projectDraft: null,
+  projectBusy: false,
+  projectUploadBusy: null,
+  confirmDeleteProjectId: null,
+  confirmRestoreDefaults: false,
+  projectNotice: null,
 };
+
+function getPasswordAuthHeaders(includeJson = false): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (includeJson) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (state.passwordToken) {
+    headers.Authorization = `Bearer ${state.passwordToken}`;
+  }
+  return headers;
+}
 
 function sanitizeFileName(raw: string, fallback: string): string {
   const cleaned = raw.trim().replace(/[\r\n\t]+/g, ' ');
@@ -91,6 +193,18 @@ function sanitizeFileName(raw: string, fallback: string): string {
 function formatBytes(len: number): string {
   if (len < 1024) return `${len} B`;
   return `${(len / 1024).toFixed(1)} KB`;
+}
+
+function formatDateMs(ms: number | null | undefined): string {
+  if (!ms) return 'Saved';
+  try {
+    return new Date(ms).toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+  } catch {
+    return 'Saved';
+  }
 }
 
 function formatTimestamp(ts: Timestamp | null | undefined): string {
@@ -107,7 +221,7 @@ function formatTimestamp(ts: Timestamp | null | undefined): string {
 
 function syncCacheAndLiveDom(
   assetId: SiteAssetId,
-  value: { dataUrl: string; mimeType: string; fileName?: string } | null
+  value: { dataUrl: string; mimeType: string; fileName?: string; updatedAtMs?: number } | null
 ): void {
   try {
     if (!value) {
@@ -128,6 +242,18 @@ function syncCacheAndLiveDom(
   }
 }
 
+function syncProjectsCache(projects: PortfolioProject[], hasCustom: boolean): void {
+  try {
+    if (!hasCustom) {
+      localStorage.removeItem(PROJECTS_CACHE_KEY);
+    } else {
+      localStorage.setItem(PROJECTS_CACHE_KEY, JSON.stringify(projects));
+    }
+  } catch {
+    // Ignore storage quota restrictions
+  }
+}
+
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -135,7 +261,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
       if (typeof reader.result === 'string') resolve(reader.result);
       else reject(new Error('Unable to read selected file.'));
     };
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.onerror = () => reject(new Error('Failed to read file.'));
     reader.readAsDataURL(file);
   });
 }
@@ -234,7 +360,6 @@ async function processFaviconImage(file: File): Promise<StagedImage> {
   const rawUrl = await readFileAsDataUrl(file);
   const maxLen = ASSET_CONSTRAINTS.favicon.maxDataLen;
 
-  // Rasterize all uploaded favicons (including SVG) into crisp square PNG icons
   try {
     const img = await loadImage(rawUrl);
     const canvas = document.createElement('canvas');
@@ -271,12 +396,8 @@ async function processFaviconImage(file: File): Promise<StagedImage> {
       }
     }
   } catch (canvasErr) {
-    // Fallback for multi-frame .ico files that a browser may not draw to canvas
     if (isIco) {
-      const normalized = rawUrl.replace(
-        /^data:[^;]*;base64,/,
-        'data:image/x-icon;base64,'
-      );
+      const normalized = rawUrl.replace(/^data:[^;]*;base64,/, 'data:image/x-icon;base64,');
       if (isValidAssetDataUrl('favicon', normalized) && normalized.length <= maxLen) {
         return {
           dataUrl: normalized,
@@ -296,14 +417,138 @@ async function processFaviconImage(file: File): Promise<StagedImage> {
   throw new Error('Could not optimize this favicon under the 150 KB limit.');
 }
 
+async function processProjectThumbnail(file: File): Promise<{ dataUrl: string; fileName: string }> {
+  const accepted = ['image/png', 'image/jpeg', 'image/webp'];
+  if (!accepted.includes(file.type)) {
+    throw new Error('Please upload a PNG, JPG, or WebP image for the project thumbnail.');
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    throw new Error('Thumbnail image is too large (maximum 15 MB source file).');
+  }
+
+  const rawUrl = await readFileAsDataUrl(file);
+  const img = await loadImage(rawUrl);
+  const maxLen = PROJECT_CONSTRAINTS.maxThumbnailLen;
+
+  const widths = [1200, 960, 800, 640, 520];
+  const qualities = [0.86, 0.78, 0.68, 0.56];
+  const formats: Array<'image/webp' | 'image/jpeg'> = ['image/webp', 'image/jpeg'];
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas rendering is unavailable in this browser.');
+
+  for (const maxW of widths) {
+    const scale = Math.min(1, maxW / Math.max(img.naturalWidth || 1, 1));
+    const width = Math.max(1, Math.round((img.naturalWidth || maxW) * scale));
+    const height = Math.max(1, Math.round((img.naturalHeight || Math.round(maxW * 0.62)) * scale));
+    canvas.width = width;
+    canvas.height = height;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    for (const fmt of formats) {
+      for (const q of qualities) {
+        const candidate = canvas.toDataURL(fmt, q);
+        if (isValidThumbnailUrl(candidate) && candidate.length <= maxLen) {
+          return {
+            dataUrl: candidate,
+            fileName: sanitizeFileName(file.name, 'project-thumbnail.webp'),
+          };
+        }
+      }
+    }
+  }
+
+  throw new Error('Could not compress this thumbnail under the 350 KB limit.');
+}
+
+async function processProjectFileUpload(
+  file: File
+): Promise<{ dataUrl: string; fileName: string; fileSize: number }> {
+  const allowedMimes: Record<string, string> = {
+    'application/pdf': 'application/pdf',
+    'application/zip': 'application/zip',
+    'application/x-zip-compressed': 'application/zip',
+    'application/json': 'application/json',
+    'text/plain': 'text/plain',
+    'text/markdown': 'text/markdown',
+    'application/octet-stream': 'application/octet-stream',
+  };
+
+  const lower = file.name.toLowerCase();
+  let mime = allowedMimes[file.type] || '';
+  if (!mime) {
+    if (lower.endsWith('.pdf')) mime = 'application/pdf';
+    else if (lower.endsWith('.zip')) mime = 'application/zip';
+    else if (lower.endsWith('.json')) mime = 'application/json';
+    else if (lower.endsWith('.md')) mime = 'text/markdown';
+    else if (lower.endsWith('.txt')) mime = 'text/plain';
+  }
+
+  if (!mime) {
+    throw new Error(
+      'Supported direct uploads: PDF, ZIP, JSON, MD, or TXT. For larger builds (e.g. APK/ROM zips), paste an external HTTPS download link below.'
+    );
+  }
+
+  if (file.size > 260 * 1024) {
+    throw new Error(
+      'Direct file upload limit is 250 KB. For larger files, paste an external HTTPS download link (Google Drive, GitHub Releases, etc.).'
+    );
+  }
+
+  const raw = await readFileAsDataUrl(file);
+  const normalized = raw.replace(/^data:[^;]*;base64,/, `data:${mime};base64,`);
+  if (!isValidProjectFileUrl(normalized) || normalized.length > PROJECT_CONSTRAINTS.maxFileLen) {
+    throw new Error('Encoded file exceeds the 350 KB storage limit. Use an external HTTPS link instead.');
+  }
+
+  return {
+    dataUrl: normalized,
+    fileName: sanitizeFileName(file.name, 'project-file'),
+    fileSize: normalized.length,
+  };
+}
+
+async function fetchServerAssets(): Promise<Record<SiteAssetId, ServerAssetSlot | null>> {
+  try {
+    const res = await fetch('/api/site-assets', { cache: 'no-store' });
+    if (!res.ok) return { profilePicture: null, favicon: null };
+    const data = (await res.json()) as Partial<Record<SiteAssetId, ServerAssetSlot | null>>;
+    return {
+      profilePicture: data.profilePicture || null,
+      favicon: data.favicon || null,
+    };
+  } catch {
+    return { profilePicture: null, favicon: null };
+  }
+}
+
+async function fetchServerProjects(): Promise<ServerProjectsResponse> {
+  try {
+    const res = await fetch('/api/projects', { cache: 'no-store' });
+    if (!res.ok) return {};
+    return (await res.json()) as ServerProjectsResponse;
+  } catch {
+    return {};
+  }
+}
+
 async function loadSavedAssets(): Promise<void> {
   state.assetsLoading = true;
   render();
   const slots: SiteAssetId[] = ['profilePicture', 'favicon'];
+  const serverAssets = await fetchServerAssets();
 
   await Promise.all(
     slots.map(async (assetId) => {
       const path = `siteAssets/${assetId}`;
+      let fsRecord: {
+        saved: SavedAssetState;
+        updatedAtMs: number;
+      } | null = null;
+
       try {
         const snap = await getDoc(doc(db, 'siteAssets', assetId));
         if (snap.exists()) {
@@ -311,34 +556,82 @@ async function loadSavedAssets(): Promise<void> {
           const dataUrl = typeof data.dataUrl === 'string' ? data.dataUrl : '';
           const mimeType = typeof data.mimeType === 'string' ? data.mimeType : 'image/png';
           if (isValidAssetDataUrl(assetId, dataUrl)) {
-            state.saved[assetId] = {
-              dataUrl,
-              mimeType,
-              fileName:
-                typeof data.fileName === 'string' ? data.fileName : `${assetId}.png`,
-              byteSize: typeof data.byteSize === 'number' ? data.byteSize : dataUrl.length,
-              updatedAtLabel: formatTimestamp(data.updatedAt as Timestamp | null),
+            const ts = data.updatedAt as Timestamp | null;
+            const ms = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : 1;
+            fsRecord = {
+              saved: {
+                dataUrl,
+                mimeType,
+                fileName:
+                  typeof data.fileName === 'string' ? data.fileName : `${assetId}.png`,
+                byteSize: typeof data.byteSize === 'number' ? data.byteSize : dataUrl.length,
+                updatedAtLabel: formatTimestamp(ts),
+              },
+              updatedAtMs: ms,
             };
-            syncCacheAndLiveDom(assetId, {
-              dataUrl,
-              mimeType,
-              fileName: state.saved[assetId]?.fileName,
-            });
-            return;
           }
         }
-        state.saved[assetId] = null;
-        syncCacheAndLiveDom(assetId, null);
       } catch (error) {
         try {
           handleFirestoreError(error, OperationType.GET, path);
         } catch {
-          state.notice[assetId] = {
-            kind: 'err',
-            text: 'Could not load current asset from database.',
-          };
+          // Continue with server state if Firestore read failed
         }
       }
+
+      const srv = serverAssets[assetId];
+      const srvReset = srv?.resetAtMs || 0;
+      const srvTime = srv?.updatedAtMs || 0;
+      const fsTime = fsRecord?.updatedAtMs || 0;
+
+      if (srvReset > 0 && srvReset >= fsTime && srvReset >= srvTime) {
+        state.saved[assetId] = null;
+        syncCacheAndLiveDom(assetId, null);
+        return;
+      }
+
+      const srvSaved =
+        srv && typeof srv.dataUrl === 'string' && isValidAssetDataUrl(assetId, srv.dataUrl)
+          ? {
+              dataUrl: srv.dataUrl,
+              mimeType: srv.mimeType || 'image/png',
+              fileName: srv.fileName || `${assetId}.png`,
+              byteSize: srv.byteSize || srv.dataUrl.length,
+              updatedAtLabel: formatDateMs(srvTime),
+            }
+          : null;
+
+      let chosen: SavedAssetState | null = null;
+      let chosenTime = 0;
+
+      if (srvSaved && fsRecord) {
+        if (srvTime >= fsTime) {
+          chosen = srvSaved;
+          chosenTime = srvTime;
+        } else {
+          chosen = fsRecord.saved;
+          chosenTime = fsTime;
+        }
+      } else if (srvSaved) {
+        chosen = srvSaved;
+        chosenTime = srvTime;
+      } else if (fsRecord) {
+        chosen = fsRecord.saved;
+        chosenTime = fsTime;
+      }
+
+      state.saved[assetId] = chosen;
+      syncCacheAndLiveDom(
+        assetId,
+        chosen
+          ? {
+              dataUrl: chosen.dataUrl,
+              mimeType: chosen.mimeType,
+              fileName: chosen.fileName,
+              updatedAtMs: chosenTime,
+            }
+          : null
+      );
     })
   );
 
@@ -346,10 +639,118 @@ async function loadSavedAssets(): Promise<void> {
   render();
 }
 
+async function loadSavedProjects(): Promise<void> {
+  state.projectsLoading = true;
+  render();
+
+  const [srvData, fsIndexSnap] = await Promise.all([
+    fetchServerProjects(),
+    getDoc(doc(db, 'portfolioConfig', 'projectsIndex')).catch(() => null),
+  ]);
+
+  let fsIndex: ProjectsIndexState | null = null;
+  if (fsIndexSnap && fsIndexSnap.exists()) {
+    const data = fsIndexSnap.data();
+    const ts = data.updatedAt as Timestamp | null;
+    fsIndex = {
+      projectIds: Array.isArray(data.projectIds)
+        ? data.projectIds.filter((id): id is string => typeof id === 'string' && isValidProjectId(id))
+        : [],
+      deletedDefaultIds: Array.isArray(data.deletedDefaultIds)
+        ? data.deletedDefaultIds.filter(
+            (id): id is string => typeof id === 'string' && isValidProjectId(id)
+          )
+        : [],
+      updatedAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : 1,
+    };
+  }
+
+  const srvIndex = srvData.index || null;
+  const srvProjects = srvData.projects || {};
+
+  const candidateIds = new Set<string>(BUILT_IN_PROJECT_IDS);
+  fsIndex?.projectIds.forEach((id) => candidateIds.add(id));
+  srvIndex?.projectIds.forEach((id) => candidateIds.add(id));
+
+  const fsProjects: Record<string, PortfolioProject | null> = {};
+  await Promise.all(
+    Array.from(candidateIds).map(async (id) => {
+      try {
+        const snap = await getDoc(doc(db, 'projects', id));
+        if (!snap.exists()) {
+          fsProjects[id] = null;
+          return;
+        }
+        const data = snap.data();
+        const ts = data.updatedAt as Timestamp | null;
+        fsProjects[id] = normalizeRawProject(id, {
+          ...(data as RawProjectRecord),
+          updatedAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : 1,
+        });
+      } catch {
+        fsProjects[id] = null;
+      }
+    })
+  );
+
+  const merged = resolveMergedProjects({
+    fsIndex,
+    srvIndex,
+    fsProjects,
+    srvProjects,
+  });
+
+  state.projects = merged.projects;
+  state.deletedDefaultIds = merged.deletedDefaultIds;
+  state.hasCustomProjectState = merged.hasCustomState;
+  syncProjectsCache(merged.projects, merged.hasCustomState);
+
+  state.projectsLoading = false;
+  render();
+}
+
+async function loadAllAdminData(): Promise<void> {
+  await Promise.all([loadSavedAssets(), loadSavedProjects()]);
+}
+
+function handlePasswordSessionExpired(): void {
+  state.passwordAuthed = false;
+  state.passwordToken = null;
+  recomputeAuthState();
+  state.passwordError = 'Your password session expired. Please sign in again.';
+  render();
+}
+
+function recomputeAuthState(): void {
+  if (isAuthorizedAdmin(state.user)) {
+    state.authStatus = 'authorized';
+    state.authMethod = 'google';
+    return;
+  }
+  if (state.passwordAuthed) {
+    state.authStatus = 'authorized';
+    state.authMethod = 'password';
+    return;
+  }
+  if (!state.firebaseReady) {
+    state.authStatus = 'loading';
+    state.authMethod = null;
+    return;
+  }
+  if (state.user) {
+    state.authStatus = 'unauthorized';
+    state.authMethod = null;
+    return;
+  }
+  state.authStatus = 'signed-out';
+  state.authMethod = null;
+}
+
 async function handleSignIn(): Promise<void> {
   if (state.authBusy) return;
   state.authBusy = true;
   state.authError = null;
+  state.passwordError = null;
   render();
   try {
     const provider = new GoogleAuthProvider();
@@ -372,19 +773,91 @@ async function handleSignIn(): Promise<void> {
   }
 }
 
+async function handlePasswordLogin(password: string): Promise<void> {
+  if (state.passwordBusy) return;
+  const trimmed = password.trim();
+  if (!trimmed) {
+    state.passwordError = 'Please enter the admin password.';
+    render();
+    return;
+  }
+
+  state.passwordBusy = true;
+  state.passwordError = null;
+  state.authError = null;
+  render();
+
+  try {
+    const res = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      credentials: 'same-origin',
+      body: JSON.stringify({ password: trimmed }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      token?: string;
+      error?: string;
+    };
+
+    if (!res.ok || !data.ok || !data.token) {
+      state.passwordError = data.error || 'Incorrect admin password.';
+      return;
+    }
+
+    state.passwordToken = data.token;
+    state.passwordAuthed = true;
+    recomputeAuthState();
+    render();
+    await loadAllAdminData();
+  } catch {
+    state.passwordError = 'Could not reach the server to verify password. Please try again.';
+  } finally {
+    state.passwordBusy = false;
+    render();
+  }
+}
+
 async function handleSignOut(): Promise<void> {
   state.authBusy = true;
   render();
   try {
-    await signOut(auth);
+    if (state.passwordAuthed || state.passwordToken) {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: getPasswordAuthHeaders(),
+      }).catch(() => {});
+    }
+    state.passwordAuthed = false;
+    state.passwordToken = null;
+
+    if (auth.currentUser) {
+      await signOut(auth);
+    }
+
     state.staged = { profilePicture: null, favicon: null };
     state.confirmReset = { profilePicture: false, favicon: false };
     state.notice = { profilePicture: null, favicon: null };
+    state.projectDraft = null;
+    state.projectNotice = null;
+    state.confirmDeleteProjectId = null;
+    state.confirmRestoreDefaults = false;
+    state.authError = null;
+    state.passwordError = null;
+    recomputeAuthState();
   } finally {
     state.authBusy = false;
     render();
   }
 }
+
+/* ============================================================================
+   Site Asset Handlers (Profile Picture & Favicon)
+   ============================================================================ */
 
 async function handleFileSelected(assetId: SiteAssetId, file: File | null): Promise<void> {
   if (!file) return;
@@ -413,8 +886,11 @@ async function handleFileSelected(assetId: SiteAssetId, file: File | null): Prom
 
 async function handleSaveAsset(assetId: SiteAssetId): Promise<void> {
   const staged = state.staged[assetId];
-  const user = state.user;
-  if (!staged || !user || state.busy[assetId]) return;
+  if (!staged || state.busy[assetId]) return;
+
+  const isGoogleMode = state.authMethod === 'google' && state.user;
+  const isPasswordMode = state.authMethod === 'password' && state.passwordAuthed;
+  if (!isGoogleMode && !isPasswordMode) return;
 
   const payload = {
     assetType: assetId,
@@ -422,7 +898,7 @@ async function handleSaveAsset(assetId: SiteAssetId): Promise<void> {
     mimeType: staged.mimeType,
     fileName: staged.fileName,
     byteSize: staged.byteSize,
-    updatedBy: user.uid,
+    updatedBy: isGoogleMode && state.user ? state.user.uid : 'password-admin',
   };
 
   const validationError = validateSiteAssetPayload(payload);
@@ -438,11 +914,33 @@ async function handleSaveAsset(assetId: SiteAssetId): Promise<void> {
 
   const path = `siteAssets/${assetId}`;
   try {
-    await setDoc(doc(db, 'siteAssets', assetId), {
-      ...payload,
-      updatedAt: serverTimestamp(),
-    });
+    if (isGoogleMode && state.user) {
+      await setDoc(doc(db, 'siteAssets', assetId), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const res = await fetch(`/api/admin/site-assets/${assetId}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: getPasswordAuthHeaders(true),
+        body: JSON.stringify({
+          dataUrl: staged.dataUrl,
+          mimeType: staged.mimeType,
+          fileName: staged.fileName,
+        }),
+      });
+      if (res.status === 401) {
+        handlePasswordSessionExpired();
+        return;
+      }
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || 'Failed to save asset.');
+      }
+    }
 
+    const nowMs = Date.now();
     state.saved[assetId] = {
       dataUrl: staged.dataUrl,
       mimeType: staged.mimeType,
@@ -455,6 +953,7 @@ async function handleSaveAsset(assetId: SiteAssetId): Promise<void> {
       dataUrl: staged.dataUrl,
       mimeType: staged.mimeType,
       fileName: staged.fileName,
+      updatedAtMs: nowMs,
     });
     state.notice[assetId] = {
       kind: 'ok',
@@ -464,12 +963,19 @@ async function handleSaveAsset(assetId: SiteAssetId): Promise<void> {
           : 'Site favicon saved and updated across all pages.',
     };
   } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.WRITE, path);
-    } catch {
+    if (isGoogleMode) {
+      try {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      } catch {
+        state.notice[assetId] = {
+          kind: 'err',
+          text: 'Permission denied or network error while saving. Please verify admin access.',
+        };
+      }
+    } else {
       state.notice[assetId] = {
         kind: 'err',
-        text: 'Permission denied or network error while saving. Please verify admin access.',
+        text: error instanceof Error ? error.message : 'Could not save asset.',
       };
     }
   } finally {
@@ -492,9 +998,34 @@ async function handleResetAsset(assetId: SiteAssetId): Promise<void> {
   state.notice[assetId] = null;
   render();
 
+  const isGoogleMode = state.authMethod === 'google' && state.user;
   const path = `siteAssets/${assetId}`;
+
   try {
-    await deleteDoc(doc(db, 'siteAssets', assetId));
+    if (isGoogleMode) {
+      await deleteDoc(doc(db, 'siteAssets', assetId));
+      if (state.passwordAuthed) {
+        await fetch(`/api/admin/site-assets/${assetId}`, {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: getPasswordAuthHeaders(),
+        }).catch(() => {});
+      }
+    } else {
+      const res = await fetch(`/api/admin/site-assets/${assetId}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: getPasswordAuthHeaders(),
+      });
+      if (res.status === 401) {
+        handlePasswordSessionExpired();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Could not reset asset on server.');
+      }
+    }
+
     state.saved[assetId] = null;
     state.staged[assetId] = null;
     syncCacheAndLiveDom(assetId, null);
@@ -506,12 +1037,19 @@ async function handleResetAsset(assetId: SiteAssetId): Promise<void> {
           : 'Site favicon restored to default.',
     };
   } catch (error) {
-    try {
-      handleFirestoreError(error, OperationType.DELETE, path);
-    } catch {
+    if (isGoogleMode) {
+      try {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      } catch {
+        state.notice[assetId] = {
+          kind: 'err',
+          text: 'Could not reset this asset. Please try again.',
+        };
+      }
+    } else {
       state.notice[assetId] = {
         kind: 'err',
-        text: 'Could not reset this asset. Please try again.',
+        text: error instanceof Error ? error.message : 'Could not reset this asset.',
       };
     }
   } finally {
@@ -520,6 +1058,526 @@ async function handleResetAsset(assetId: SiteAssetId): Promise<void> {
   }
 }
 
+/* ============================================================================
+   Projects CRUD Handlers (Create, Edit, Delete, Reorder, Thumbnail, Project File)
+   ============================================================================ */
+
+function openNewProjectEditor(): void {
+  state.projectNotice = null;
+  state.confirmDeleteProjectId = null;
+  state.confirmRestoreDefaults = false;
+  state.projectDraft = {
+    mode: 'create',
+    id: '',
+    isBuiltIn: false,
+    title: '',
+    category: '',
+    summary: '',
+    details: '',
+    stackInput: '',
+    outcome: '',
+    liveUrl: '',
+    sourceUrl: '',
+    demoUrl: '',
+    thumbnailUrl: '',
+    thumbnailFileName: '',
+    projectFileUrl: '',
+    projectFileName: '',
+    projectFileSize: 0,
+  };
+  render();
+}
+
+function openEditProjectEditor(projectId: string): void {
+  const existing = state.projects.find((p) => p.id === projectId);
+  if (!existing) return;
+  state.projectNotice = null;
+  state.confirmDeleteProjectId = null;
+  state.confirmRestoreDefaults = false;
+  state.projectDraft = {
+    mode: 'edit',
+    id: existing.id,
+    isBuiltIn: existing.isBuiltIn,
+    title: existing.title,
+    category: existing.category,
+    summary: existing.summary,
+    details: existing.details,
+    stackInput: existing.stack.join(', '),
+    outcome: existing.outcome,
+    liveUrl: existing.liveUrl,
+    sourceUrl: existing.sourceUrl,
+    demoUrl: existing.demoUrl,
+    thumbnailUrl: existing.thumbnailUrl,
+    thumbnailFileName: existing.thumbnailFileName,
+    projectFileUrl: existing.projectFileUrl,
+    projectFileName: existing.projectFileName,
+    projectFileSize: existing.projectFileSize,
+  };
+  render();
+}
+
+function syncDraftFromFormInputs(root: HTMLElement): void {
+  const draft = state.projectDraft;
+  if (!draft) return;
+  const val = (name: string): string => {
+    const el = root.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      `[data-project-field="${name}"]`
+    );
+    return el ? el.value : '';
+  };
+  draft.title = val('title');
+  draft.category = val('category');
+  draft.summary = val('summary');
+  draft.details = val('details');
+  draft.stackInput = val('stackInput');
+  draft.outcome = val('outcome');
+  draft.liveUrl = val('liveUrl');
+  draft.sourceUrl = val('sourceUrl');
+  draft.demoUrl = val('demoUrl');
+
+  const fileUrlInput = root.querySelector<HTMLInputElement>('[data-project-field="projectFileExternalUrl"]');
+  const fileNameInput = root.querySelector<HTMLInputElement>('[data-project-field="projectFileName"]');
+  if (fileUrlInput && fileUrlInput.value.trim()) {
+    const externalUrl = fileUrlInput.value.trim();
+    if (externalUrl !== draft.projectFileUrl && !draft.projectFileUrl.startsWith('data:')) {
+      draft.projectFileUrl = externalUrl;
+      draft.projectFileSize = externalUrl.length;
+    }
+  }
+  if (fileNameInput && !draft.projectFileUrl.startsWith('data:')) {
+    draft.projectFileName = fileNameInput.value.trim();
+  }
+}
+
+async function handleProjectThumbnailSelected(file: File | null): Promise<void> {
+  if (!file || !state.projectDraft) return;
+  const root = document.getElementById('admin-root');
+  if (root) syncDraftFromFormInputs(root);
+
+  state.projectNotice = null;
+  state.projectUploadBusy = 'thumb';
+  render();
+  try {
+    const processed = await processProjectThumbnail(file);
+    if (state.projectDraft) {
+      state.projectDraft.thumbnailUrl = processed.dataUrl;
+      state.projectDraft.thumbnailFileName = processed.fileName;
+    }
+  } catch (error) {
+    state.projectNotice = {
+      kind: 'err',
+      text: error instanceof Error ? error.message : 'Unable to process thumbnail image.',
+    };
+  } finally {
+    state.projectUploadBusy = null;
+    render();
+  }
+}
+
+async function handleProjectFileSelected(file: File | null): Promise<void> {
+  if (!file || !state.projectDraft) return;
+  const root = document.getElementById('admin-root');
+  if (root) syncDraftFromFormInputs(root);
+
+  state.projectNotice = null;
+  state.projectUploadBusy = 'file';
+  render();
+  try {
+    const processed = await processProjectFileUpload(file);
+    if (state.projectDraft) {
+      state.projectDraft.projectFileUrl = processed.dataUrl;
+      state.projectDraft.projectFileName = processed.fileName;
+      state.projectDraft.projectFileSize = processed.fileSize;
+    }
+  } catch (error) {
+    state.projectNotice = {
+      kind: 'err',
+      text: error instanceof Error ? error.message : 'Unable to process project file.',
+    };
+  } finally {
+    state.projectUploadBusy = null;
+    render();
+  }
+}
+
+async function persistProjectsIndexToFirestore(
+  uid: string,
+  projectIds: string[],
+  deletedDefaultIds: string[]
+): Promise<void> {
+  await setDoc(doc(db, 'portfolioConfig', 'projectsIndex'), {
+    configType: 'projectsIndex',
+    projectIds,
+    deletedDefaultIds,
+    updatedBy: uid,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+async function handleSaveProject(root: HTMLElement): Promise<void> {
+  if (!state.projectDraft || state.projectBusy) return;
+  syncDraftFromFormInputs(root);
+
+  const isGoogleMode = state.authMethod === 'google' && state.user;
+  const isPasswordMode = state.authMethod === 'password' && state.passwordAuthed;
+  if (!isGoogleMode && !isPasswordMode) return;
+
+  const draft = state.projectDraft;
+  const existingIds = new Set(state.projects.map((p) => p.id));
+  const projectId =
+    draft.mode === 'create' ? slugifyProjectId(draft.title, existingIds) : draft.id;
+
+  const stack = draft.stackInput
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const externalFileEl = root.querySelector<HTMLInputElement>(
+    '[data-project-field="projectFileExternalUrl"]'
+  );
+  const fileNameEl = root.querySelector<HTMLInputElement>(
+    '[data-project-field="projectFileName"]'
+  );
+  let projectFileUrl = draft.projectFileUrl;
+  let projectFileName = draft.projectFileName;
+  let projectFileSize = draft.projectFileSize;
+
+  if (!projectFileUrl.startsWith('data:') && externalFileEl) {
+    projectFileUrl = externalFileEl.value.trim();
+    projectFileName = fileNameEl ? fileNameEl.value.trim() : '';
+    projectFileSize = projectFileUrl ? projectFileUrl.length : 0;
+    if (projectFileUrl && !projectFileName) {
+      projectFileName = 'Download file';
+    }
+  } else if (projectFileUrl.startsWith('data:') && fileNameEl && fileNameEl.value.trim()) {
+    projectFileName = fileNameEl.value.trim();
+  }
+
+  const candidate: PortfolioProject = {
+    id: projectId,
+    title: draft.title.trim(),
+    category: draft.category.trim(),
+    summary: draft.summary.trim(),
+    details: draft.details.trim(),
+    stack,
+    outcome: draft.outcome.trim(),
+    liveUrl: draft.liveUrl.trim(),
+    sourceUrl: draft.sourceUrl.trim(),
+    demoUrl: draft.demoUrl.trim(),
+    thumbnailUrl: draft.thumbnailUrl.trim(),
+    thumbnailFileName: draft.thumbnailFileName.trim(),
+    projectFileUrl,
+    projectFileName,
+    projectFileSize,
+    isBuiltIn: draft.mode === 'edit' ? draft.isBuiltIn : false,
+    updatedAtMs: Date.now(),
+  };
+
+  const err = validateProjectPayload(candidate);
+  if (err) {
+    state.projectNotice = { kind: 'err', text: err };
+    render();
+    return;
+  }
+
+  if (draft.mode === 'create' && state.projects.length >= PROJECT_CONSTRAINTS.maxProjects) {
+    state.projectNotice = {
+      kind: 'err',
+      text: `You can have up to ${PROJECT_CONSTRAINTS.maxProjects} featured projects.`,
+    };
+    render();
+    return;
+  }
+
+  state.projectBusy = true;
+  state.projectNotice = null;
+  render();
+
+  const nextProjects =
+    draft.mode === 'create'
+      ? [...state.projects, candidate]
+      : state.projects.map((p) => (p.id === projectId ? candidate : p));
+  const nextIds = nextProjects.map((p) => p.id);
+  const nextDeleted = state.deletedDefaultIds.filter((id) => id !== projectId);
+
+  try {
+    if (isGoogleMode && state.user) {
+      await setDoc(doc(db, 'projects', projectId), {
+        id: candidate.id,
+        title: candidate.title,
+        category: candidate.category,
+        summary: candidate.summary,
+        details: candidate.details,
+        stack: candidate.stack,
+        outcome: candidate.outcome,
+        liveUrl: candidate.liveUrl,
+        sourceUrl: candidate.sourceUrl,
+        demoUrl: candidate.demoUrl,
+        thumbnailUrl: candidate.thumbnailUrl,
+        thumbnailFileName: candidate.thumbnailFileName,
+        projectFileUrl: candidate.projectFileUrl,
+        projectFileName: candidate.projectFileName,
+        projectFileSize: candidate.projectFileSize,
+        isBuiltIn: candidate.isBuiltIn,
+        updatedBy: state.user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await persistProjectsIndexToFirestore(state.user.uid, nextIds, nextDeleted);
+    } else {
+      const res = await fetch(`/api/admin/projects/${encodeURIComponent(projectId)}`, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: getPasswordAuthHeaders(true),
+        body: JSON.stringify(candidate),
+      });
+      if (res.status === 401) {
+        handlePasswordSessionExpired();
+        return;
+      }
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || 'Could not save project.');
+      }
+    }
+
+    state.projects = nextProjects;
+    state.deletedDefaultIds = nextDeleted;
+    state.hasCustomProjectState = true;
+    syncProjectsCache(nextProjects, true);
+    state.projectDraft = null;
+    state.projectNotice = {
+      kind: 'ok',
+      text:
+        draft.mode === 'create'
+          ? `Added "${candidate.title}" to your featured projects.`
+          : `Saved changes to "${candidate.title}".`,
+    };
+  } catch (error) {
+    if (isGoogleMode) {
+      try {
+        handleFirestoreError(error, OperationType.WRITE, `projects/${projectId}`);
+      } catch {
+        state.projectNotice = {
+          kind: 'err',
+          text: 'Permission denied or network error while saving project.',
+        };
+      }
+    } else {
+      state.projectNotice = {
+        kind: 'err',
+        text: error instanceof Error ? error.message : 'Could not save project.',
+      };
+    }
+  } finally {
+    state.projectBusy = false;
+    render();
+  }
+}
+
+async function handleDeleteProject(projectId: string): Promise<void> {
+  if (state.projectBusy) return;
+  if (state.confirmDeleteProjectId !== projectId) {
+    state.confirmDeleteProjectId = projectId;
+    state.projectNotice = null;
+    render();
+    return;
+  }
+
+  const target = state.projects.find((p) => p.id === projectId);
+  if (!target) return;
+
+  const isGoogleMode = state.authMethod === 'google' && state.user;
+  const isPasswordMode = state.authMethod === 'password' && state.passwordAuthed;
+  if (!isGoogleMode && !isPasswordMode) return;
+
+  state.projectBusy = true;
+  state.confirmDeleteProjectId = null;
+  state.projectNotice = null;
+  render();
+
+  const nextProjects = state.projects.filter((p) => p.id !== projectId);
+  const nextIds = nextProjects.map((p) => p.id);
+  const nextDeleted =
+    isBuiltInProjectId(projectId) && !state.deletedDefaultIds.includes(projectId)
+      ? [...state.deletedDefaultIds, projectId]
+      : [...state.deletedDefaultIds];
+
+  try {
+    if (isGoogleMode && state.user) {
+      await deleteDoc(doc(db, 'projects', projectId)).catch(() => {});
+      await persistProjectsIndexToFirestore(state.user.uid, nextIds, nextDeleted);
+      if (state.passwordAuthed) {
+        await fetch(`/api/admin/projects/${encodeURIComponent(projectId)}`, {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: getPasswordAuthHeaders(),
+        }).catch(() => {});
+      }
+    } else {
+      const res = await fetch(`/api/admin/projects/${encodeURIComponent(projectId)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: getPasswordAuthHeaders(),
+      });
+      if (res.status === 401) {
+        handlePasswordSessionExpired();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Could not delete project on server.');
+      }
+    }
+
+    state.projects = nextProjects;
+    state.deletedDefaultIds = nextDeleted;
+    state.hasCustomProjectState = true;
+    syncProjectsCache(nextProjects, true);
+    state.projectNotice = {
+      kind: 'ok',
+      text: `Removed "${target.title}" from your portfolio.`,
+    };
+  } catch (error) {
+    state.projectNotice = {
+      kind: 'err',
+      text: error instanceof Error ? error.message : 'Could not delete project.',
+    };
+  } finally {
+    state.projectBusy = false;
+    render();
+  }
+}
+
+async function handleMoveProject(projectId: string, direction: -1 | 1): Promise<void> {
+  if (state.projectBusy) return;
+  const idx = state.projects.findIndex((p) => p.id === projectId);
+  const targetIdx = idx + direction;
+  if (idx === -1 || targetIdx < 0 || targetIdx >= state.projects.length) return;
+
+  const isGoogleMode = state.authMethod === 'google' && state.user;
+  const isPasswordMode = state.authMethod === 'password' && state.passwordAuthed;
+  if (!isGoogleMode && !isPasswordMode) return;
+
+  const nextProjects = [...state.projects];
+  const [moved] = nextProjects.splice(idx, 1);
+  nextProjects.splice(targetIdx, 0, moved);
+  const nextIds = nextProjects.map((p) => p.id);
+
+  state.projectBusy = true;
+  state.projectNotice = null;
+  render();
+
+  try {
+    if (isGoogleMode && state.user) {
+      await persistProjectsIndexToFirestore(state.user.uid, nextIds, state.deletedDefaultIds);
+    } else {
+      const res = await fetch('/api/admin/projects-order', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: getPasswordAuthHeaders(true),
+        body: JSON.stringify({
+          projectIds: nextIds,
+          deletedDefaultIds: state.deletedDefaultIds,
+        }),
+      });
+      if (res.status === 401) {
+        handlePasswordSessionExpired();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Could not update project order.');
+      }
+    }
+
+    state.projects = nextProjects;
+    state.hasCustomProjectState = true;
+    syncProjectsCache(nextProjects, true);
+  } catch (error) {
+    state.projectNotice = {
+      kind: 'err',
+      text: error instanceof Error ? error.message : 'Could not reorder project.',
+    };
+  } finally {
+    state.projectBusy = false;
+    render();
+  }
+}
+
+async function handleRestoreDefaultProjects(): Promise<void> {
+  if (state.projectBusy) return;
+  if (!state.confirmRestoreDefaults) {
+    state.confirmRestoreDefaults = true;
+    state.projectNotice = null;
+    render();
+    return;
+  }
+
+  const isGoogleMode = state.authMethod === 'google' && state.user;
+  const isPasswordMode = state.authMethod === 'password' && state.passwordAuthed;
+  if (!isGoogleMode && !isPasswordMode) return;
+
+  state.projectBusy = true;
+  state.confirmRestoreDefaults = false;
+  state.projectNotice = null;
+  render();
+
+  const customProjects = state.projects.filter((p) => !isBuiltInProjectId(p.id));
+  const defaults = BUILT_IN_PROJECT_IDS.map((id) => getDefaultProject(id)).filter(
+    (p): p is PortfolioProject => p !== null
+  );
+  const nextProjects = [...defaults, ...customProjects].slice(0, PROJECT_CONSTRAINTS.maxProjects);
+  const nextIds = nextProjects.map((p) => p.id);
+
+  try {
+    if (isGoogleMode && state.user) {
+      await Promise.all(
+        BUILT_IN_PROJECT_IDS.map((id) => deleteDoc(doc(db, 'projects', id)).catch(() => {}))
+      );
+      await persistProjectsIndexToFirestore(state.user.uid, nextIds, []);
+      if (state.passwordAuthed) {
+        await fetch('/api/admin/projects/restore-defaults', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: getPasswordAuthHeaders(),
+        }).catch(() => {});
+      }
+    } else {
+      const res = await fetch('/api/admin/projects/restore-defaults', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: getPasswordAuthHeaders(),
+      });
+      if (res.status === 401) {
+        handlePasswordSessionExpired();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Could not restore default projects.');
+      }
+    }
+
+    state.projects = nextProjects;
+    state.deletedDefaultIds = [];
+    state.hasCustomProjectState = customProjects.length > 0;
+    syncProjectsCache(nextProjects, state.hasCustomProjectState);
+    state.projectNotice = {
+      kind: 'ok',
+      text: 'Default portfolio projects restored (custom projects preserved).',
+    };
+  } catch (error) {
+    state.projectNotice = {
+      kind: 'err',
+      text: error instanceof Error ? error.message : 'Could not restore defaults.',
+    };
+  } finally {
+    state.projectBusy = false;
+    render();
+  }
+}
+
+/* ============================================================================
+   HTML Rendering Helpers
+   ============================================================================ */
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -527,6 +1585,75 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function renderPasswordForm(idSuffix: string): string {
+  const inputType = state.passwordVisible ? 'text' : 'password';
+  return `
+    <form class="admin-password-form" id="admin-password-form-${idSuffix}" novalidate>
+      <label class="admin-field-label" for="admin-password-input-${idSuffix}">Admin Password</label>
+      <div class="admin-input-wrap">
+        <input
+          id="admin-password-input-${idSuffix}"
+          class="admin-input"
+          type="${inputType}"
+          name="password"
+          autocomplete="current-password"
+          placeholder="Enter admin password"
+          ${state.passwordBusy ? 'disabled' : ''}
+          required
+        />
+        <button
+          type="button"
+          class="admin-eye-btn"
+          id="admin-toggle-pw-${idSuffix}"
+          aria-label="${state.passwordVisible ? 'Hide password' : 'Show password'}"
+        >
+          ${
+            state.passwordVisible
+              ? '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>'
+              : '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>'
+          }
+        </button>
+      </div>
+      ${
+        state.passwordError
+          ? `<p class="admin-notice is-error" role="alert">${escapeHtml(state.passwordError)}</p>`
+          : ''
+      }
+      <button type="submit" class="admin-btn admin-btn-ghost admin-google-btn" ${state.passwordBusy ? 'disabled' : ''}>
+        ${state.passwordBusy ? 'Verifying…' : 'Unlock with Password'}
+      </button>
+    </form>
+  `;
+}
+
+function bindPasswordForm(idSuffix: string): void {
+  const form = document.getElementById(
+    `admin-password-form-${idSuffix}`
+  ) as HTMLFormElement | null;
+  const input = document.getElementById(
+    `admin-password-input-${idSuffix}`
+  ) as HTMLInputElement | null;
+  const toggleBtn = document.getElementById(`admin-toggle-pw-${idSuffix}`);
+
+  toggleBtn?.addEventListener('click', () => {
+    const currentValue = input?.value || '';
+    state.passwordVisible = !state.passwordVisible;
+    render();
+    const nextInput = document.getElementById(
+      `admin-password-input-${idSuffix}`
+    ) as HTMLInputElement | null;
+    if (nextInput) {
+      nextInput.value = currentValue;
+      nextInput.focus();
+    }
+  });
+
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    void handlePasswordLogin(input?.value || '');
+  });
 }
 
 function renderAssetCard(assetId: SiteAssetId): string {
@@ -675,13 +1802,355 @@ function renderAssetCard(assetId: SiteAssetId): string {
   `;
 }
 
+function renderProjectEditor(draft: ProjectDraft): string {
+  const busy = state.projectBusy || state.projectUploadBusy !== null;
+  const hasUploadedFile = draft.projectFileUrl.startsWith('data:');
+  const hasExternalFile =
+    draft.projectFileUrl.startsWith('http://') || draft.projectFileUrl.startsWith('https://');
+  const hasThumb = Boolean(draft.thumbnailUrl && isValidThumbnailUrl(draft.thumbnailUrl));
+
+  return `
+    <section class="admin-editor-card" aria-labelledby="project-editor-heading">
+      <div class="admin-editor-header">
+        <div>
+          <p class="admin-gate-kicker">${draft.mode === 'create' ? 'NEW FEATURED PROJECT' : 'EDIT PROJECT'}</p>
+          <h2 id="project-editor-heading">${draft.mode === 'create' ? 'Add Project' : escapeHtml(draft.title || 'Untitled Project')}</h2>
+        </div>
+        <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-proj-action="cancel-edit" ${busy ? 'disabled' : ''}>
+          &larr; Back to Projects
+        </button>
+      </div>
+
+      ${
+        state.projectNotice
+          ? `<p class="admin-notice ${state.projectNotice.kind === 'err' ? 'is-error' : 'is-ok'}" role="status">${escapeHtml(state.projectNotice.text)}</p>`
+          : ''
+      }
+
+      <form id="admin-project-editor-form" class="admin-form-grid" novalidate>
+        <div class="admin-form-field">
+          <label class="admin-field-label" for="proj-title">Project Title *</label>
+          <input id="proj-title" class="admin-text-input" data-project-field="title" type="text" maxlength="120" value="${escapeHtml(draft.title)}" placeholder="e.g. PixelOS Custom ROM Port" required />
+        </div>
+
+        <div class="admin-form-field">
+          <label class="admin-field-label" for="proj-category">Category / Subtitle *</label>
+          <input id="proj-category" class="admin-text-input" data-project-field="category" type="text" maxlength="120" value="${escapeHtml(draft.category)}" placeholder="e.g. Android 15 · Custom ROM Port" required />
+        </div>
+
+        <div class="admin-form-field is-full">
+          <label class="admin-field-label" for="proj-summary">Short Summary *</label>
+          <textarea id="proj-summary" class="admin-textarea" style="min-height:72px" data-project-field="summary" maxlength="600" placeholder="Concise 1–2 sentence overview shown at the top of the project panel." required>${escapeHtml(draft.summary)}</textarea>
+        </div>
+
+        <div class="admin-form-field is-full">
+          <label class="admin-field-label" for="proj-details">Detailed Description</label>
+          <textarea id="proj-details" class="admin-textarea" style="min-height:118px" data-project-field="details" maxlength="4000" placeholder="Full architecture notes, features, or build highlights. Separate paragraphs with a blank line.">${escapeHtml(draft.details)}</textarea>
+        </div>
+
+        <div class="admin-form-field">
+          <label class="admin-field-label" for="proj-stack">Tech Stack</label>
+          <input id="proj-stack" class="admin-text-input" data-project-field="stackInput" type="text" value="${escapeHtml(draft.stackInput)}" placeholder="TypeScript, Next.js, Docker, Android" />
+          <span class="admin-form-hint">Comma-separated tags (up to 16).</span>
+        </div>
+
+        <div class="admin-form-field">
+          <label class="admin-field-label" for="proj-outcome">Key Outcome / Highlight</label>
+          <input id="proj-outcome" class="admin-text-input" data-project-field="outcome" type="text" maxlength="200" value="${escapeHtml(draft.outcome)}" placeholder="e.g. 40% faster load times or 10K+ downloads" />
+        </div>
+
+        <div class="admin-form-field">
+          <label class="admin-field-label" for="proj-live">Live App URL</label>
+          <input id="proj-live" class="admin-text-input" data-project-field="liveUrl" type="url" maxlength="500" value="${escapeHtml(draft.liveUrl)}" placeholder="https://your-project.vercel.app" />
+        </div>
+
+        <div class="admin-form-field">
+          <label class="admin-field-label" for="proj-source">Source / GitHub URL</label>
+          <input id="proj-source" class="admin-text-input" data-project-field="sourceUrl" type="url" maxlength="500" value="${escapeHtml(draft.sourceUrl)}" placeholder="https://github.com/prxshxnt-dev/..." />
+        </div>
+
+        <div class="admin-form-field is-full">
+          <label class="admin-field-label" for="proj-demo">Demo / Video URL</label>
+          <input id="proj-demo" class="admin-text-input" data-project-field="demoUrl" type="url" maxlength="500" value="${escapeHtml(draft.demoUrl)}" placeholder="https://www.loom.com/share/..." />
+        </div>
+
+        <div class="admin-form-field is-full">
+          <div class="admin-media-grid">
+            <!-- Thumbnail Upload -->
+            <div class="admin-media-box">
+              <h3>Project Thumbnail</h3>
+              <div class="admin-thumb-preview-stage">
+                ${
+                  hasThumb
+                    ? `<img src="${escapeHtml(draft.thumbnailUrl)}" alt="Project thumbnail preview" />`
+                    : `<span class="admin-project-thumb-placeholder">No custom thumbnail<br/>Auto editorial preview used</span>`
+                }
+              </div>
+
+              <label class="admin-dropzone ${busy ? 'is-busy' : ''}" data-proj-dropzone="thumb" for="proj-thumb-file">
+                <input id="proj-thumb-file" type="file" accept="image/png,image/jpeg,image/webp" data-proj-upload="thumb" ${busy ? 'disabled' : ''} />
+                <span class="admin-dropzone-icon" aria-hidden="true">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                </span>
+                <span class="admin-dropzone-copy">
+                  <strong>${state.projectUploadBusy === 'thumb' ? 'Optimizing thumbnail…' : hasThumb ? 'Replace thumbnail image' : 'Upload project thumbnail'}</strong>
+                  <span>PNG, JPG, or WebP &middot; auto-optimized</span>
+                </span>
+              </label>
+
+              ${
+                hasThumb
+                  ? `<div class="admin-card-actions" style="min-height:auto">
+                      <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-proj-action="remove-thumb" ${busy ? 'disabled' : ''}>
+                        Remove Thumbnail
+                      </button>
+                    </div>`
+                  : ''
+              }
+            </div>
+
+            <!-- Project File Upload / External File Link -->
+            <div class="admin-media-box">
+              <h3>Project File Attachment</h3>
+              <span class="admin-form-hint">Upload a downloadable file (PDF, ZIP, JSON, MD, TXT up to 250 KB) or paste an external HTTPS download URL.</span>
+
+              ${
+                hasUploadedFile
+                  ? `
+                    <div class="admin-file-pill">
+                      <div class="admin-file-pill-meta">
+                        <strong>${escapeHtml(draft.projectFileName || 'Attached file')}</strong>
+                        <span>Uploaded file &middot; ${formatBytes(draft.projectFileSize)}</span>
+                      </div>
+                      <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-proj-action="remove-file" ${busy ? 'disabled' : ''}>
+                        Delete File
+                      </button>
+                    </div>
+                  `
+                  : ''
+              }
+
+              <label class="admin-dropzone ${busy ? 'is-busy' : ''}" data-proj-dropzone="file" for="proj-attach-file">
+                <input id="proj-attach-file" type="file" accept=".pdf,.zip,.json,.txt,.md,application/pdf,application/zip,application/json,text/plain,text/markdown" data-proj-upload="file" ${busy ? 'disabled' : ''} />
+                <span class="admin-dropzone-icon" aria-hidden="true">
+                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" x2="12" y1="18" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+                </span>
+                <span class="admin-dropzone-copy">
+                  <strong>${state.projectUploadBusy === 'file' ? 'Reading file…' : hasUploadedFile ? 'Replace project file' : 'Upload project file'}</strong>
+                  <span>PDF, ZIP, JSON, MD, or TXT (&le; 250 KB)</span>
+                </span>
+              </label>
+
+              ${
+                !hasUploadedFile
+                  ? `
+                    <div class="admin-form-field">
+                      <label class="admin-field-label" for="proj-file-url">Or External File / Release Link</label>
+                      <input id="proj-file-url" class="admin-text-input" data-project-field="projectFileExternalUrl" type="url" maxlength="500" value="${escapeHtml(hasExternalFile ? draft.projectFileUrl : '')}" placeholder="https://github.com/.../releases/download/..." />
+                    </div>
+                  `
+                  : ''
+              }
+
+              <div class="admin-form-field">
+                <label class="admin-field-label" for="proj-file-name">Download Button Label</label>
+                <input id="proj-file-name" class="admin-text-input" data-project-field="projectFileName" type="text" maxlength="160" value="${escapeHtml(draft.projectFileName)}" placeholder="e.g. Case-Study.pdf or ROM-Build.zip" />
+              </div>
+
+              ${
+                hasExternalFile
+                  ? `<div class="admin-card-actions" style="min-height:auto">
+                      <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-proj-action="remove-file" ${busy ? 'disabled' : ''}>
+                        Remove File Link
+                      </button>
+                    </div>`
+                  : ''
+              }
+            </div>
+          </div>
+        </div>
+
+        <div class="admin-form-field is-full admin-editor-footer">
+          <button type="button" class="admin-btn admin-btn-ghost" data-proj-action="cancel-edit" ${busy ? 'disabled' : ''}>
+            Cancel
+          </button>
+          <button type="submit" class="admin-btn admin-btn-primary" ${busy ? 'disabled' : ''}>
+            ${state.projectBusy ? 'Saving Project…' : draft.mode === 'create' ? 'Create Project' : 'Save Changes'}
+          </button>
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+function renderProjectsWorkspace(): string {
+  if (state.projectDraft) {
+    return renderProjectEditor(state.projectDraft);
+  }
+
+  const busy = state.projectBusy;
+  const rowsMarkup =
+    state.projects.length === 0
+      ? `
+        <div class="admin-empty-projects">
+          <p>No featured projects are currently visible on your portfolio.</p>
+          <div class="admin-card-actions" style="justify-content:center">
+            <button type="button" class="admin-btn admin-btn-primary" data-proj-action="new" ${busy ? 'disabled' : ''}>
+              + Add New Project
+            </button>
+            <button type="button" class="admin-btn admin-btn-ghost" data-proj-action="restore-defaults" ${busy ? 'disabled' : ''}>
+              Restore Default Projects
+            </button>
+          </div>
+        </div>
+      `
+      : `
+        <div class="admin-projects-list">
+          ${state.projects
+            .map((proj, index) => {
+              const isConfirming = state.confirmDeleteProjectId === proj.id;
+              const hasThumb = Boolean(proj.thumbnailUrl && isValidThumbnailUrl(proj.thumbnailUrl));
+              return `
+                <article class="admin-project-row" data-project-row="${escapeHtml(proj.id)}">
+                  <div class="admin-project-thumb">
+                    ${
+                      hasThumb
+                        ? `<img src="${escapeHtml(proj.thumbnailUrl)}" alt="${escapeHtml(proj.title)} thumbnail" />`
+                        : `<span class="admin-project-thumb-placeholder">${escapeHtml(proj.id === 'jaks-case-study' ? 'Case Study' : 'No Thumbnail')}</span>`
+                    }
+                  </div>
+                  <div class="admin-project-info">
+                    <div class="admin-project-title-row">
+                      <h3 class="admin-project-title">${escapeHtml(proj.title)}</h3>
+                      <span class="admin-state-tag">${proj.isBuiltIn ? 'Built-in' : 'Custom'}</span>
+                    </div>
+                    <p class="admin-project-cat">${escapeHtml(proj.category)}</p>
+                    <p class="admin-project-summary">${escapeHtml(proj.summary)}</p>
+                    <div class="admin-project-tags">
+                      ${proj.stack
+                        .slice(0, 6)
+                        .map((tag) => `<span class="admin-project-tag">${escapeHtml(tag)}</span>`)
+                        .join('')}
+                      ${
+                        proj.projectFileUrl
+                          ? `<span class="admin-project-tag is-file">File: ${escapeHtml(proj.projectFileName || 'Attached')}</span>`
+                          : ''
+                      }
+                    </div>
+                  </div>
+                  <div class="admin-project-actions">
+                    <button
+                      type="button"
+                      class="admin-icon-btn"
+                      title="Move up"
+                      aria-label="Move ${escapeHtml(proj.title)} up"
+                      data-proj-action="move-up"
+                      data-proj-id="${escapeHtml(proj.id)}"
+                      ${busy || index === 0 ? 'disabled' : ''}
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="admin-icon-btn"
+                      title="Move down"
+                      aria-label="Move ${escapeHtml(proj.title)} down"
+                      data-proj-action="move-down"
+                      data-proj-id="${escapeHtml(proj.id)}"
+                      ${busy || index === state.projects.length - 1 ? 'disabled' : ''}
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="admin-btn admin-btn-ghost admin-btn-sm"
+                      data-proj-action="edit"
+                      data-proj-id="${escapeHtml(proj.id)}"
+                      ${busy ? 'disabled' : ''}
+                    >
+                      Edit
+                    </button>
+                    ${
+                      isConfirming
+                        ? `
+                          <button type="button" class="admin-btn admin-btn-danger admin-btn-sm" data-proj-action="delete" data-proj-id="${escapeHtml(proj.id)}" ${busy ? 'disabled' : ''}>
+                            Confirm Delete
+                          </button>
+                          <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-proj-action="cancel-delete" ${busy ? 'disabled' : ''}>
+                            Cancel
+                          </button>
+                        `
+                        : `
+                          <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-proj-action="delete" data-proj-id="${escapeHtml(proj.id)}" ${busy ? 'disabled' : ''}>
+                            Delete
+                          </button>
+                        `
+                    }
+                  </div>
+                </article>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+
+  return `
+    <div class="admin-projects-bar">
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button type="button" class="admin-btn admin-btn-primary" data-proj-action="new" ${busy ? 'disabled' : ''}>
+          + Add New Project
+        </button>
+        ${
+          state.hasCustomProjectState
+            ? state.confirmRestoreDefaults
+              ? `
+                <button type="button" class="admin-btn admin-btn-danger" data-proj-action="restore-defaults" ${busy ? 'disabled' : ''}>
+                  Confirm Restore Default Projects
+                </button>
+                <button type="button" class="admin-btn admin-btn-ghost" data-proj-action="cancel-restore" ${busy ? 'disabled' : ''}>
+                  Cancel
+                </button>
+              `
+              : `
+                <button type="button" class="admin-btn admin-btn-ghost" data-proj-action="restore-defaults" ${busy ? 'disabled' : ''}>
+                  Restore Default Projects
+                </button>
+              `
+            : ''
+        }
+      </div>
+      <span class="admin-meta-line">${state.projects.length} of ${PROJECT_CONSTRAINTS.maxProjects} slots used</span>
+    </div>
+
+    ${
+      state.projectNotice
+        ? `<p class="admin-notice ${state.projectNotice.kind === 'err' ? 'is-error' : 'is-ok'}" style="margin-bottom:18px" role="status">${escapeHtml(state.projectNotice.text)}</p>`
+        : ''
+    }
+
+    ${state.projectsLoading ? '<p class="admin-loading-line">Loading featured projects…</p>' : rowsMarkup}
+  `;
+}
+
 function render(): void {
   const root = document.getElementById('admin-root');
   if (!root) return;
 
   const userBar = document.getElementById('admin-user-bar');
   if (userBar) {
-    if (state.user) {
+    if (state.authStatus === 'authorized') {
+      const label =
+        state.authMethod === 'google' && state.user?.email
+          ? state.user.email
+          : 'Admin (Password)';
+      userBar.innerHTML = `
+        <span class="admin-user-email">${escapeHtml(label)}</span>
+        <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" id="admin-signout-btn" ${state.authBusy ? 'disabled' : ''}>Sign out</button>
+      `;
+      document
+        .getElementById('admin-signout-btn')
+        ?.addEventListener('click', () => void handleSignOut());
+    } else if (state.user) {
       userBar.innerHTML = `
         <span class="admin-user-email">${escapeHtml(state.user.email || '')}</span>
         <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" id="admin-signout-btn" ${state.authBusy ? 'disabled' : ''}>Sign out</button>
@@ -713,7 +2182,7 @@ function render(): void {
         </div>
         <p class="admin-gate-kicker">PROTECTED ROUTE</p>
         <h1>Admin Login</h1>
-        <p class="admin-gate-copy">Sign in with an authorized admin Google account to manage your profile picture and site favicon.</p>
+        <p class="admin-gate-copy">Sign in with an authorized Google account or use the admin password to manage visual identity and featured projects.</p>
         ${
           state.authError
             ? `<p class="admin-notice is-error" role="alert">${escapeHtml(state.authError)}</p>`
@@ -728,11 +2197,15 @@ function render(): void {
           </svg>
           <span>${state.authBusy ? 'Signing in…' : 'Sign in with Google'}</span>
         </button>
+
+        <div class="admin-divider"><span>or</span></div>
+        ${renderPasswordForm('signin')}
       </div>
     `;
     document
       .getElementById('admin-signin-btn')
       ?.addEventListener('click', () => void handleSignIn());
+    bindPasswordForm('signin');
     return;
   }
 
@@ -756,8 +2229,10 @@ function render(): void {
           <button type="button" class="admin-btn admin-btn-ghost" id="admin-denied-signout-btn" ${state.authBusy ? 'disabled' : ''}>
             Sign out
           </button>
-          <a href="/" class="admin-btn admin-btn-ghost">Back to portfolio</a>
         </div>
+
+        <div class="admin-divider"><span>or unlock with password</span></div>
+        ${renderPasswordForm('denied')}
       </div>
     `;
     document
@@ -766,24 +2241,58 @@ function render(): void {
     document
       .getElementById('admin-denied-signout-btn')
       ?.addEventListener('click', () => void handleSignOut());
+    bindPasswordForm('denied');
     return;
   }
+
+  const isIdentity = state.activeTab === 'identity';
 
   root.innerHTML = `
     <div class="admin-intro">
       <div>
-        <p class="admin-gate-kicker">SITE ASSETS</p>
-        <h1>Visual Identity</h1>
+        <p class="admin-gate-kicker">${isIdentity ? 'SITE ASSETS' : 'PORTFOLIO MANAGER'}</p>
+        <h1>${isIdentity ? 'Visual Identity' : 'Featured Projects'}</h1>
       </div>
-      <p class="admin-intro-copy">Changes persist in Firestore and propagate across all portfolio pages immediately on save.</p>
+      <p class="admin-intro-copy">
+        ${
+          isIdentity
+            ? 'Changes save persistently and propagate across all portfolio pages immediately on save.'
+            : 'Add, edit, reorder, or remove project folders, upload custom thumbnails, and attach downloadable project files.'
+        }
+      </p>
     </div>
+
+    <div class="admin-tabs" role="tablist" aria-label="Admin sections">
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${isIdentity}"
+        class="admin-tab ${isIdentity ? 'is-active' : ''}"
+        data-admin-tab="identity"
+      >
+        Visual Identity
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${!isIdentity}"
+        class="admin-tab ${!isIdentity ? 'is-active' : ''}"
+        data-admin-tab="projects"
+      >
+        Projects
+        <span class="admin-tab-count">${state.projects.length}</span>
+      </button>
+    </div>
+
     ${
-      state.assetsLoading
-        ? '<p class="admin-loading-line">Loading saved assets…</p>'
-        : `<div class="admin-grid">
-            ${renderAssetCard('profilePicture')}
-            ${renderAssetCard('favicon')}
-          </div>`
+      isIdentity
+        ? state.assetsLoading
+          ? '<p class="admin-loading-line">Loading saved assets…</p>'
+          : `<div class="admin-grid">
+              ${renderAssetCard('profilePicture')}
+              ${renderAssetCard('favicon')}
+            </div>`
+        : renderProjectsWorkspace()
     }
   `;
 
@@ -791,6 +2300,18 @@ function render(): void {
 }
 
 function bindWorkspaceEvents(root: HTMLElement): void {
+  root.querySelectorAll<HTMLButtonElement>('button[data-admin-tab]').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      const nextTab = tabBtn.dataset.adminTab as 'identity' | 'projects';
+      if (nextTab && nextTab !== state.activeTab) {
+        state.activeTab = nextTab;
+        state.projectNotice = null;
+        render();
+      }
+    });
+  });
+
+  // Site asset inputs
   root.querySelectorAll<HTMLInputElement>('input[data-file-input]').forEach((input) => {
     input.addEventListener('change', () => {
       const assetId = input.dataset.fileInput as SiteAssetId;
@@ -834,6 +2355,82 @@ function bindWorkspaceEvents(root: HTMLElement): void {
       }
     });
   });
+
+  // Project manager events
+  root.querySelectorAll<HTMLButtonElement>('button[data-proj-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.dataset.projAction;
+      const projId = btn.dataset.projId || '';
+      if (action === 'new') {
+        openNewProjectEditor();
+      } else if (action === 'edit') {
+        openEditProjectEditor(projId);
+      } else if (action === 'cancel-edit') {
+        state.projectDraft = null;
+        state.projectNotice = null;
+        render();
+      } else if (action === 'delete') {
+        void handleDeleteProject(projId);
+      } else if (action === 'cancel-delete') {
+        state.confirmDeleteProjectId = null;
+        render();
+      } else if (action === 'move-up') {
+        void handleMoveProject(projId, -1);
+      } else if (action === 'move-down') {
+        void handleMoveProject(projId, 1);
+      } else if (action === 'restore-defaults') {
+        void handleRestoreDefaultProjects();
+      } else if (action === 'cancel-restore') {
+        state.confirmRestoreDefaults = false;
+        render();
+      } else if (action === 'remove-thumb' && state.projectDraft) {
+        syncDraftFromFormInputs(root);
+        state.projectDraft.thumbnailUrl = '';
+        state.projectDraft.thumbnailFileName = '';
+        render();
+      } else if (action === 'remove-file' && state.projectDraft) {
+        syncDraftFromFormInputs(root);
+        state.projectDraft.projectFileUrl = '';
+        state.projectDraft.projectFileName = '';
+        state.projectDraft.projectFileSize = 0;
+        render();
+      }
+    });
+  });
+
+  // Project editor file inputs & dropzones
+  root.querySelectorAll<HTMLInputElement>('input[data-proj-upload]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const kind = input.dataset.projUpload;
+      const file = input.files?.[0] || null;
+      if (kind === 'thumb') void handleProjectThumbnailSelected(file);
+      else if (kind === 'file') void handleProjectFileSelected(file);
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-proj-dropzone]').forEach((zone) => {
+    const kind = zone.dataset.projDropzone;
+    zone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      zone.classList.add('is-dragover');
+    });
+    zone.addEventListener('dragleave', () => {
+      zone.classList.remove('is-dragover');
+    });
+    zone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      zone.classList.remove('is-dragover');
+      const file = e.dataTransfer?.files?.[0] || null;
+      if (kind === 'thumb') void handleProjectThumbnailSelected(file);
+      else if (kind === 'file') void handleProjectFileSelected(file);
+    });
+  });
+
+  const editorForm = root.querySelector<HTMLFormElement>('#admin-project-editor-form');
+  editorForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    void handleSaveProject(root);
+  });
 }
 
 function initThemeToggle(): void {
@@ -859,29 +2456,59 @@ function initThemeToggle(): void {
   });
 }
 
+async function restorePasswordSession(): Promise<void> {
+  try {
+    const res = await fetch('/api/admin/session', {
+      credentials: 'same-origin',
+      headers: getPasswordAuthHeaders(),
+    });
+    if (res.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        authenticated?: boolean;
+        token?: string;
+      };
+      if (data.authenticated) {
+        state.passwordAuthed = true;
+        if (typeof data.token === 'string') {
+          state.passwordToken = data.token;
+        }
+        return;
+      }
+    }
+    state.passwordAuthed = false;
+    state.passwordToken = null;
+  } catch {
+    state.passwordAuthed = false;
+  }
+}
+
 function bootAdmin(): void {
   initThemeToggle();
   void testConnection();
   render();
 
+  const pwCheckPromise = restorePasswordSession().then(async () => {
+    const wasAuthorized = state.authStatus === 'authorized';
+    recomputeAuthState();
+    render();
+    if (!wasAuthorized && state.authStatus === 'authorized') {
+      await loadAllAdminData();
+    }
+  });
+
   onAuthStateChanged(auth, async (user) => {
     state.user = user;
+    state.firebaseReady = true;
     state.authError = null;
-    if (!user) {
-      state.authStatus = 'signed-out';
-      render();
-      return;
-    }
+    await pwCheckPromise;
 
-    if (!isAuthorizedAdmin(user)) {
-      state.authStatus = 'unauthorized';
-      render();
-      return;
-    }
-
-    state.authStatus = 'authorized';
+    const wasAuthorized = state.authStatus === 'authorized';
+    recomputeAuthState();
     render();
-    await loadSavedAssets();
+
+    if (!wasAuthorized && state.authStatus === 'authorized') {
+      await loadAllAdminData();
+    }
   });
 }
 
