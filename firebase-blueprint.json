@@ -2,12 +2,12 @@
   "entities": {
     "SiteAsset": {
       "title": "SiteAsset",
-      "description": "A globally persisted visual site asset managed via /admin (either profilePicture or favicon).",
+      "description": "A globally persisted visual site asset managed via /admin (profilePicture, favicon, or footerStanding).",
       "type": "object",
       "properties": {
         "assetType": {
           "type": "string",
-          "enum": ["profilePicture", "favicon"],
+          "enum": ["profilePicture", "favicon", "footerStanding"],
           "description": "Asset slot identifier matching the document ID."
         },
         "dataUrl": {
@@ -236,7 +236,7 @@
   "firestore": {
     "/siteAssets/{assetId}": {
       "schema": { "$ref": "#/entities/SiteAsset" },
-      "description": "Publicly readable single-document site assets (profilePicture, favicon) writable exclusively by verified admins (meinkxun@gmail.com, prashant260208@gmail.com)."
+      "description": "Publicly readable single-document site assets (profilePicture, favicon, footerStanding) writable exclusively by verified admins (meinkxun@gmail.com, prashant260208@gmail.com)."
     },
     "/portfolioConfig/{configId}": {
       "schema": { "$ref": "#/entities/ProjectsIndex" },

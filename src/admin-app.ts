@@ -40,6 +40,7 @@ import {
 } from './projects-data';
 
 const DEFAULT_PROFILE_SRC = '/bg.jpg';
+const DEFAULT_FOOTER_STANDING_SRC = '/footer/bengaluru/prashant-standing.webp';
 
 const DEFAULT_FAVICON_SVG =
   'data:image/svg+xml,' +
@@ -53,6 +54,7 @@ const DEFAULT_FAVICON_SVG =
 const CACHE_KEYS: Record<SiteAssetId, string> = {
   profilePicture: 'portfolio-asset-profilePicture',
   favicon: 'portfolio-asset-favicon',
+  footerStanding: 'portfolio-asset-footerStanding',
 };
 const PROJECTS_CACHE_KEY = 'portfolio-projects-v1';
 
@@ -154,11 +156,11 @@ const state: AdminState = {
   authBusy: false,
   passwordBusy: false,
   assetsLoading: false,
-  saved: { profilePicture: null, favicon: null },
-  staged: { profilePicture: null, favicon: null },
-  busy: { profilePicture: false, favicon: false },
-  confirmReset: { profilePicture: false, favicon: false },
-  notice: { profilePicture: null, favicon: null },
+  saved: { profilePicture: null, favicon: null, footerStanding: null },
+  staged: { profilePicture: null, favicon: null, footerStanding: null },
+  busy: { profilePicture: false, favicon: false, footerStanding: false },
+  confirmReset: { profilePicture: false, favicon: false, footerStanding: false },
+  notice: { profilePicture: null, favicon: null, footerStanding: null },
   projectsLoading: false,
   projects: [],
   deletedDefaultIds: [],
@@ -236,6 +238,8 @@ function syncCacheAndLiveDom(
   if (bridge) {
     if (assetId === 'favicon') {
       bridge.applyFavicon(value ? value.dataUrl : null, value?.mimeType);
+    } else if (assetId === 'footerStanding') {
+      bridge.applyFooterStandingImage(value ? value.dataUrl : null);
     } else {
       bridge.applyProfilePicture(value ? value.dataUrl : null);
     }
@@ -333,6 +337,88 @@ async function processProfileImage(file: File): Promise<StagedImage> {
   }
 
   throw new Error('Could not optimize this image under the storage limit. Try a smaller photo.');
+}
+
+async function processFooterStandingImage(file: File): Promise<StagedImage> {
+  const accepted = ['image/png', 'image/jpeg', 'image/webp'];
+  if (!accepted.includes(file.type)) {
+    throw new Error('Please upload a PNG, WebP, or JPG image for the footer standing portrait.');
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    throw new Error('Image file is too large (maximum 15 MB source file).');
+  }
+
+  const rawUrl = await readFileAsDataUrl(file);
+  const img = await loadImage(rawUrl);
+  const maxLen = ASSET_CONSTRAINTS.footerStanding.maxDataLen;
+  const natW = img.naturalWidth || 1;
+  const natH = img.naturalHeight || 1;
+
+  // Preserve original transparent WebP/PNG verbatim when already within size and dimension budgets
+  if (
+    (file.type === 'image/webp' || file.type === 'image/png') &&
+    natH <= 1600 &&
+    natW <= 1200 &&
+    rawUrl.length <= maxLen &&
+    isValidAssetDataUrl('footerStanding', rawUrl)
+  ) {
+    return {
+      dataUrl: rawUrl,
+      mimeType: parseMimeFromDataUrl(rawUrl),
+      fileName: sanitizeFileName(file.name, 'footer-standing.webp'),
+      byteSize: rawUrl.length,
+      width: natW,
+      height: natH,
+    };
+  }
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas rendering is unavailable in this browser.');
+
+  // Preserve transparency for PNG/WebP cutouts by encoding WebP first, then PNG; only use JPEG if input was JPEG
+  const isJpegInput = file.type === 'image/jpeg';
+  const maxDims = [1200, 960, 800, 680, 560, 440];
+  const qualities = [0.92, 0.85, 0.78, 0.68, 0.56];
+  const formats: Array<'image/webp' | 'image/png' | 'image/jpeg'> = isJpegInput
+    ? ['image/webp', 'image/jpeg']
+    : ['image/webp', 'image/png'];
+
+  for (const maxDim of maxDims) {
+    const scale = Math.min(1, maxDim / Math.max(natW, natH));
+    const width = Math.max(1, Math.round(natW * scale));
+    const height = Math.max(1, Math.round(natH * scale));
+    canvas.width = width;
+    canvas.height = height;
+    ctx.clearRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+
+    for (const fmt of formats) {
+      const qList = fmt === 'image/png' ? [1] : qualities;
+      for (const q of qList) {
+        const candidate = fmt === 'image/png' ? canvas.toDataURL(fmt) : canvas.toDataURL(fmt, q);
+        const actualMime = parseMimeFromDataUrl(candidate);
+        if (
+          ASSET_CONSTRAINTS.footerStanding.allowedMimes.includes(actualMime) &&
+          isValidAssetDataUrl('footerStanding', candidate) &&
+          candidate.length <= maxLen
+        ) {
+          return {
+            dataUrl: candidate,
+            mimeType: actualMime,
+            fileName: sanitizeFileName(file.name, 'footer-standing.webp'),
+            byteSize: candidate.length,
+            width,
+            height,
+          };
+        }
+      }
+    }
+  }
+
+  throw new Error('Could not optimize this image under the storage limit. Try a smaller cutout.');
 }
 
 async function processFaviconImage(file: File): Promise<StagedImage> {
@@ -514,14 +600,15 @@ async function processProjectFileUpload(
 async function fetchServerAssets(): Promise<Record<SiteAssetId, ServerAssetSlot | null>> {
   try {
     const res = await fetch('/api/site-assets', { cache: 'no-store' });
-    if (!res.ok) return { profilePicture: null, favicon: null };
+    if (!res.ok) return { profilePicture: null, favicon: null, footerStanding: null };
     const data = (await res.json()) as Partial<Record<SiteAssetId, ServerAssetSlot | null>>;
     return {
       profilePicture: data.profilePicture || null,
       favicon: data.favicon || null,
+      footerStanding: data.footerStanding || null,
     };
   } catch {
-    return { profilePicture: null, favicon: null };
+    return { profilePicture: null, favicon: null, footerStanding: null };
   }
 }
 
@@ -538,7 +625,7 @@ async function fetchServerProjects(): Promise<ServerProjectsResponse> {
 async function loadSavedAssets(): Promise<void> {
   state.assetsLoading = true;
   render();
-  const slots: SiteAssetId[] = ['profilePicture', 'favicon'];
+  const slots: SiteAssetId[] = ['profilePicture', 'favicon', 'footerStanding'];
   const serverAssets = await fetchServerAssets();
 
   await Promise.all(
@@ -839,9 +926,9 @@ async function handleSignOut(): Promise<void> {
       await signOut(auth);
     }
 
-    state.staged = { profilePicture: null, favicon: null };
-    state.confirmReset = { profilePicture: false, favicon: false };
-    state.notice = { profilePicture: null, favicon: null };
+    state.staged = { profilePicture: null, favicon: null, footerStanding: null };
+    state.confirmReset = { profilePicture: false, favicon: false, footerStanding: false };
+    state.notice = { profilePicture: null, favicon: null, footerStanding: null };
     state.projectDraft = null;
     state.projectNotice = null;
     state.confirmDeleteProjectId = null;
@@ -856,7 +943,7 @@ async function handleSignOut(): Promise<void> {
 }
 
 /* ============================================================================
-   Site Asset Handlers (Profile Picture & Favicon)
+   Site Asset Handlers (Profile Picture, Favicon & Footer Standing Image)
    ============================================================================ */
 
 async function handleFileSelected(assetId: SiteAssetId, file: File | null): Promise<void> {
@@ -870,7 +957,9 @@ async function handleFileSelected(assetId: SiteAssetId, file: File | null): Prom
     const processed =
       assetId === 'profilePicture'
         ? await processProfileImage(file)
-        : await processFaviconImage(file);
+        : assetId === 'footerStanding'
+          ? await processFooterStandingImage(file)
+          : await processFaviconImage(file);
     state.staged[assetId] = processed;
   } catch (error) {
     state.staged[assetId] = null;
@@ -960,7 +1049,9 @@ async function handleSaveAsset(assetId: SiteAssetId): Promise<void> {
       text:
         assetId === 'profilePicture'
           ? 'Profile picture saved and updated across the portfolio.'
-          : 'Site favicon saved and updated across all pages.',
+          : assetId === 'footerStanding'
+            ? 'Footer standing image saved and updated across the footer scene.'
+            : 'Site favicon saved and updated across all pages.',
     };
   } catch (error) {
     if (isGoogleMode) {
@@ -1034,7 +1125,9 @@ async function handleResetAsset(assetId: SiteAssetId): Promise<void> {
       text:
         assetId === 'profilePicture'
           ? 'Profile picture restored to default.'
-          : 'Site favicon restored to default.',
+          : assetId === 'footerStanding'
+            ? 'Footer standing image restored to default.'
+            : 'Site favicon restored to default.',
     };
   } catch (error) {
     if (isGoogleMode) {
@@ -1658,14 +1751,26 @@ function bindPasswordForm(idSuffix: string): void {
 
 function renderAssetCard(assetId: SiteAssetId): string {
   const isProfile = assetId === 'profilePicture';
-  const title = isProfile ? 'Profile Picture' : 'Site Favicon';
+  const isFooterStanding = assetId === 'footerStanding';
+  const title = isProfile
+    ? 'Profile Picture'
+    : isFooterStanding
+      ? 'Footer Standing Image'
+      : 'Site Favicon';
   const subtitle = isProfile
     ? 'Updates the portrait across the hero and biography sections.'
-    : 'Updates the browser tab icon globally across all pages.';
-  const accept = isProfile
-    ? 'image/png,image/jpeg,image/webp'
-    : 'image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon,.ico';
-  const formatHint = isProfile ? 'PNG, JPG, or WebP' : 'PNG, ICO, SVG, JPG, or WebP';
+    : isFooterStanding
+      ? 'Updates the standing cutout figure in the animated footer crowd scene. Transparent PNG or WebP recommended.'
+      : 'Updates the browser tab icon globally across all pages.';
+  const accept =
+    isProfile || isFooterStanding
+      ? 'image/png,image/jpeg,image/webp'
+      : 'image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon,.ico';
+  const formatHint = isFooterStanding
+    ? 'Transparent PNG, WebP, or JPG'
+    : isProfile
+      ? 'PNG, JPG, or WebP'
+      : 'PNG, ICO, SVG, JPG, or WebP';
 
   const saved = state.saved[assetId];
   const staged = state.staged[assetId];
@@ -1677,7 +1782,9 @@ function renderAssetCard(assetId: SiteAssetId): string {
     ? saved.dataUrl
     : isProfile
       ? DEFAULT_PROFILE_SRC
-      : DEFAULT_FAVICON_SVG;
+      : isFooterStanding
+        ? DEFAULT_FOOTER_STANDING_SRC
+        : DEFAULT_FAVICON_SVG;
   const previewSrc = staged ? staged.dataUrl : liveSrc;
   const statusLabel = staged
     ? 'Preview — unsaved'
@@ -1702,24 +1809,35 @@ function renderAssetCard(assetId: SiteAssetId): string {
         </div>
       </div>
     `
-    : `
-      <div class="admin-favicon-previews">
+    : isFooterStanding
+      ? `
         <div class="admin-preview-box">
-          <span class="admin-preview-label">Browser Tab Preview</span>
-          <div class="admin-browser-tab">
-            <img src="${previewSrc}" alt="Favicon tab preview" class="admin-tab-icon" />
-            <span class="admin-tab-title">Prashant Kumar | Web Developer</span>
-            <span class="admin-tab-close" aria-hidden="true">&times;</span>
+          <span class="admin-preview-label">Footer Crowd Stage Preview</span>
+          <div class="admin-footer-stage-preview">
+            <span class="admin-footer-stage-wordmark" aria-hidden="true">PRASHANT.</span>
+            <img src="${previewSrc}" alt="Footer standing cutout preview" />
+            <span class="admin-footer-stage-ground" aria-hidden="true"></span>
           </div>
         </div>
-        <div class="admin-preview-box">
-          <span class="admin-preview-label">Icon Detail (64&times;64)</span>
-          <div class="admin-favicon-tile">
-            <img src="${previewSrc}" alt="Favicon 64x64 preview" />
+      `
+      : `
+        <div class="admin-favicon-previews">
+          <div class="admin-preview-box">
+            <span class="admin-preview-label">Browser Tab Preview</span>
+            <div class="admin-browser-tab">
+              <img src="${previewSrc}" alt="Favicon tab preview" class="admin-tab-icon" />
+              <span class="admin-tab-title">Prashant Kumar | Web Developer</span>
+              <span class="admin-tab-close" aria-hidden="true">&times;</span>
+            </div>
+          </div>
+          <div class="admin-preview-box">
+            <span class="admin-preview-label">Icon Detail (64&times;64)</span>
+            <div class="admin-favicon-tile">
+              <img src="${previewSrc}" alt="Favicon 64x64 preview" />
+            </div>
           </div>
         </div>
-      </div>
-    `;
+      `;
 
   const metaLine = staged
     ? `Ready to save: <strong>${escapeHtml(staged.fileName)}</strong> (${staged.width}&times;${staged.height}, ${formatBytes(staged.byteSize)})`
@@ -1727,10 +1845,12 @@ function renderAssetCard(assetId: SiteAssetId): string {
       ? `Active file: <strong>${escapeHtml(saved.fileName)}</strong> (${formatBytes(saved.byteSize)})`
       : isProfile
         ? 'Currently using the default portfolio photo (bg.jpg).'
-        : 'Currently using the default P. monogram icon.';
+        : isFooterStanding
+          ? 'Currently using the default standing figure (prashant-standing.webp).'
+          : 'Currently using the default P. monogram icon.';
 
   return `
-    <section class="admin-card" data-asset-card="${assetId}" aria-labelledby="heading-${assetId}">
+    <section class="admin-card ${isFooterStanding ? 'admin-card-wide' : ''}" data-asset-card="${assetId}" aria-labelledby="heading-${assetId}">
       <div class="admin-card-head">
         <div>
           <h2 id="heading-${assetId}">${title}</h2>
@@ -2291,6 +2411,7 @@ function render(): void {
           : `<div class="admin-grid">
               ${renderAssetCard('profilePicture')}
               ${renderAssetCard('favicon')}
+              ${renderAssetCard('footerStanding')}
             </div>`
         : renderProjectsWorkspace()
     }

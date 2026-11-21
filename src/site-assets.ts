@@ -24,11 +24,13 @@ import {
 export const CACHE_KEYS: Record<SiteAssetId, string> = {
   profilePicture: 'portfolio-asset-profilePicture',
   favicon: 'portfolio-asset-favicon',
+  footerStanding: 'portfolio-asset-footerStanding',
 };
 
 export const PROJECTS_CACHE_KEY = 'portfolio-projects-v1';
 
 export const DEFAULT_PROFILE_SRC = 'bg.jpg';
+export const DEFAULT_FOOTER_STANDING_SRC = '/footer/bengaluru/prashant-standing.webp';
 
 const DEFAULT_FAVICON_SVG =
   'data:image/svg+xml,' +
@@ -48,6 +50,8 @@ interface CachedAsset {
 
 const PROFILE_IMG_SELECTOR =
   '.hero-portrait-link img, .bio-portrait img, .portrait-face-front img, .portrait-face-back img';
+
+const FOOTER_STANDING_IMG_SELECTOR = 'img.footer-crowd-portrait';
 
 function readCache(assetId: SiteAssetId): CachedAsset | null {
   try {
@@ -81,6 +85,21 @@ export function applyProfilePicture(dataUrl: string | null): void {
       : DEFAULT_PROFILE_SRC;
 
   const images = document.querySelectorAll<HTMLImageElement>(PROFILE_IMG_SELECTOR);
+  images.forEach((img) => {
+    if (img.getAttribute('src') !== safeSrc) {
+      img.removeAttribute('srcset');
+      img.src = safeSrc;
+    }
+  });
+}
+
+export function applyFooterStandingImage(dataUrl: string | null): void {
+  const safeSrc =
+    dataUrl && isValidAssetDataUrl('footerStanding', dataUrl)
+      ? dataUrl
+      : DEFAULT_FOOTER_STANDING_SRC;
+
+  const images = document.querySelectorAll<HTMLImageElement>(FOOTER_STANDING_IMG_SELECTOR);
   images.forEach((img) => {
     if (img.getAttribute('src') !== safeSrc) {
       img.removeAttribute('srcset');
@@ -133,6 +152,7 @@ interface ServerAssetSlot {
 interface ServerAssetsResponse {
   profilePicture?: ServerAssetSlot | null;
   favicon?: ServerAssetSlot | null;
+  footerStanding?: ServerAssetSlot | null;
 }
 
 async function fetchServerAssets(): Promise<ServerAssetsResponse> {
@@ -944,10 +964,11 @@ export async function syncProjects(): Promise<void> {
 }
 
 export async function syncFromFirestore(): Promise<void> {
-  const [serverAssets, fsProfile, fsFavicon] = await Promise.all([
+  const [serverAssets, fsProfile, fsFavicon, fsFooterStanding] = await Promise.all([
     fetchServerAssets(),
     fetchFirestoreSlot('profilePicture'),
     fetchFirestoreSlot('favicon'),
+    fetchFirestoreSlot('footerStanding'),
   ]);
 
   const resolvedProfile = resolveAssetSlot(
@@ -964,6 +985,14 @@ export async function syncFromFirestore(): Promise<void> {
     resolvedFavicon ? resolvedFavicon.dataUrl : null,
     resolvedFavicon?.mimeType
   );
+
+  const resolvedFooterStanding = resolveAssetSlot(
+    'footerStanding',
+    fsFooterStanding,
+    serverAssets.footerStanding
+  );
+  writeCache('footerStanding', resolvedFooterStanding);
+  applyFooterStandingImage(resolvedFooterStanding ? resolvedFooterStanding.dataUrl : null);
 
   await syncProjects();
 }
@@ -1003,6 +1032,11 @@ function hydrateFromCache(): void {
     applyFavicon(null);
   }
 
+  const cachedFooterStanding = readCache('footerStanding');
+  if (cachedFooterStanding) {
+    applyFooterStandingImage(cachedFooterStanding.dataUrl);
+  }
+
   hydrateProjectsFromCache();
 }
 
@@ -1018,6 +1052,9 @@ function bootSiteAssets(): void {
     } else if (event.key === CACHE_KEYS.favicon) {
       const next = readCache('favicon');
       applyFavicon(next ? next.dataUrl : null, next?.mimeType);
+    } else if (event.key === CACHE_KEYS.footerStanding) {
+      const next = readCache('footerStanding');
+      applyFooterStandingImage(next ? next.dataUrl : null);
     } else if (event.key === PROJECTS_CACHE_KEY) {
       hydrateProjectsFromCache();
     }
@@ -1030,6 +1067,7 @@ declare global {
     __PORTFOLIO_ASSETS__?: {
       applyProfilePicture: (dataUrl: string | null) => void;
       applyFavicon: (dataUrl: string | null, mimeType?: string) => void;
+      applyFooterStandingImage: (dataUrl: string | null) => void;
       syncFromFirestore: () => Promise<void>;
       writeCache: (assetId: SiteAssetId, value: CachedAsset | null) => void;
     };
@@ -1039,6 +1077,7 @@ declare global {
 window.__PORTFOLIO_ASSETS__ = {
   applyProfilePicture,
   applyFavicon,
+  applyFooterStandingImage,
   syncFromFirestore,
   writeCache,
 };

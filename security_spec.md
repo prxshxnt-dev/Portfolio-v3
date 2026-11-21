@@ -1,7 +1,7 @@
 # Firestore Security Specification (`security_spec.md`)
 
 ## 1. Data Invariants
-1. **Strict Asset Slot Allowlist**: Only two documents may ever exist or be read under `/siteAssets/{assetId}`: `profilePicture` and `favicon`. All other document IDs are rejected.
+1. **Strict Asset Slot Allowlist**: Only three documents may ever exist or be read under `/siteAssets/{assetId}`: `profilePicture`, `favicon`, and `footerStanding`. All other document IDs are rejected.
 2. **Strict Config Slot Allowlist**: Only `projectsIndex` may ever exist or be read under `/portfolioConfig/{configId}`.
 3. **Path Variable Hardening for Projects**: `/projects/{projectId}` requires `projectId` to match `^[a-zA-Z0-9_\-]+$` with length `1..64`.
 4. **No Collection Enumeration (`list`)**: `allow list: if false;` on `/siteAssets`, `/portfolioConfig`, and `/projects`. Clients always fetch `/portfolioConfig/projectsIndex` and individual `/projects/{id}` documents via `getDoc`.

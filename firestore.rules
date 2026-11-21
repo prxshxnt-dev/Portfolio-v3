@@ -16,7 +16,7 @@ service cloud.firestore {
     }
 
     function isValidAssetId(assetId) {
-      return assetId in ['profilePicture', 'favicon'];
+      return assetId in ['profilePicture', 'favicon', 'footerStanding'];
     }
 
     function isValidConfigId(configId) {
@@ -49,9 +49,9 @@ service cloud.firestore {
     }
 
     function isValidMimeAndDataUrl(data, assetId) {
-      let maxDataLen = assetId == 'favicon' ? 150000 : 520000;
-      let isProfile = assetId == 'profilePicture';
-      let validProfileMime = data.mimeType in ['image/png', 'image/jpeg', 'image/webp'];
+      let isFavicon = assetId == 'favicon';
+      let maxDataLen = isFavicon ? 150000 : 520000;
+      let validImageMime = data.mimeType in ['image/png', 'image/jpeg', 'image/webp'];
       let validFaviconMime = data.mimeType in [
         'image/png',
         'image/jpeg',
@@ -59,14 +59,14 @@ service cloud.firestore {
         'image/x-icon',
         'image/vnd.microsoft.icon'
       ];
-      let validProfileDataUrl = data.dataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$');
+      let validImageDataUrl = data.dataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$');
       let validFaviconDataUrl = data.dataUrl.matches('^data:image/(png|jpeg|webp|x-icon|vnd\\.microsoft\\.icon);base64,[A-Za-z0-9+/=]+$');
       return data.mimeType is string &&
         data.mimeType.size() <= 40 &&
         data.dataUrl is string &&
         data.dataUrl.size() >= 20 &&
         data.dataUrl.size() <= maxDataLen &&
-        (isProfile ? (validProfileMime && validProfileDataUrl) : (validFaviconMime && validFaviconDataUrl));
+        (isFavicon ? (validFaviconMime && validFaviconDataUrl) : (validImageMime && validImageDataUrl));
     }
 
     function isValidSiteAsset(data, assetId) {
@@ -239,7 +239,7 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
-    // Site assets: profilePicture and favicon (no PII; public single-doc get, authorized admin writes)
+    // Site assets: profilePicture, favicon, and footerStanding (no PII; public single-doc get, authorized admin writes)
     match /siteAssets/{assetId} {
       allow get: if isValidAssetId(assetId);
       allow list: if false;

@@ -1,0 +1,325 @@
+/* ============================================================================
+   Animated Hand-Drawn Cartoon Crowd Footer
+   - Clean off-white editorial paper background
+   - Black-and-white hand-inked SVG character crowd (no central standing figure)
+   - Pure GPU-composited CSS idle animations (blink, head tilt, hand/prop motion, breathe)
+   - Full responsive scaling & prefers-reduced-motion compliance
+   ============================================================================ */
+
+.footer-crowd-scene {
+  background: #faf9f6 !important;
+  border-top: 1px solid rgba(20, 20, 20, 0.08);
+  border-bottom: 1px solid rgba(20, 20, 20, 0.08);
+  min-height: clamp(300px, 42svh, 390px);
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+  padding: 0;
+  margin-top: 14px;
+}
+
+/* Hide legacy canvas layers and ghost watermark text only */
+.footer-crowd-scene .footer-crowd-name,
+.footer-crowd-scene .footer-crowd-back,
+.footer-crowd-scene .footer-crowd-front {
+  display: none !important;
+}
+
+.fc-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: clamp(300px, 42svh, 390px);
+  background: #faf9f6;
+  overflow: hidden;
+  pointer-events: none;
+  contain: layout style paint;
+}
+
+/* Subtle warm paper ground fade at the very bottom edge */
+.fc-stage::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 18px;
+  background: linear-gradient(to top, rgba(20, 20, 20, 0.045), rgba(20, 20, 20, 0));
+  z-index: 5;
+  pointer-events: none;
+}
+
+.fc-row {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* 50% of moving crowd traffic behind the standing portrait */
+.fc-row-back {
+  z-index: 1;
+}
+
+/* Standing portrait centered cleanly between back and front crowd lanes */
+.footer-crowd-scene .footer-crowd-portrait {
+  display: block !important;
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translate3d(-50%, 0, 0);
+  height: min(375px, calc(100% - 8px));
+  width: auto;
+  max-width: none;
+  object-fit: contain;
+  object-position: bottom center;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* 50% of moving crowd traffic in front of the standing portrait */
+.fc-row-front {
+  z-index: 3;
+}
+
+.fc-char {
+  position: absolute;
+  left: 0;
+  bottom: var(--fc-y, -14%);
+  height: var(--fc-h, 88%);
+  width: auto;
+  transform: translate3d(0, 0, 0);
+  transform-origin: 50% 100%;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.fc-char.fc-is-child {
+  z-index: 3;
+}
+
+.fc-flip {
+  height: 100%;
+  width: auto;
+  display: block;
+}
+
+.fc-dir-left .fc-flip {
+  transform: scaleX(-1);
+}
+
+.fc-svg {
+  height: 100%;
+  width: auto;
+  display: block;
+  overflow: visible;
+  shape-rendering: geometricPrecision;
+}
+
+/* Depth-row subtle visual separation */
+.fc-row-back .fc-svg {
+  filter: contrast(0.94);
+}
+
+/* Body breathing & gentle idle sway */
+.fc-body {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  will-change: transform;
+}
+
+.fc-anim-breathe .fc-body {
+  animation: fc-breathe var(--fc-body-dur, 5.8s) ease-in-out var(--fc-delay, 0s) infinite;
+}
+
+.fc-anim-sway .fc-body {
+  animation: fc-sway var(--fc-body-dur, 7.2s) ease-in-out var(--fc-delay, 0s) infinite;
+}
+
+/* Independent subtle head movement */
+.fc-head {
+  transform-box: fill-box;
+  transform-origin: 50% 88%;
+  will-change: transform;
+}
+
+.fc-head-tilt .fc-head {
+  animation: fc-head-tilt var(--fc-head-dur, 7.4s) ease-in-out var(--fc-head-delay, 0.4s) infinite;
+}
+
+.fc-head-nod .fc-head {
+  animation: fc-head-nod var(--fc-head-dur, 5.8s) ease-in-out var(--fc-head-delay, 0.2s) infinite;
+}
+
+/* Natural eye blinking */
+.fc-eyes {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+.fc-blink .fc-eyes {
+  animation: fc-blink var(--fc-blink-dur, 5.2s) linear var(--fc-blink-delay, 0.6s) infinite;
+}
+
+.fc-blink-double .fc-eyes {
+  animation: fc-blink-double var(--fc-blink-dur, 7.6s) linear var(--fc-blink-delay, 1.1s) infinite;
+}
+
+/* Subtle hand, phone, teddy bear, coffee & cane animations */
+.fc-hand {
+  transform-box: fill-box;
+  transform-origin: 20% 85%;
+  will-change: transform;
+}
+
+.fc-hand-phone {
+  transform-origin: 35% 85%;
+  animation: fc-hand-phone 5.8s ease-in-out var(--fc-delay, 0.3s) infinite;
+}
+
+.fc-hand-wave {
+  transform-origin: 30% 90%;
+  animation: fc-hand-wave 4.8s ease-in-out var(--fc-delay, 0.5s) infinite;
+}
+
+.fc-hand-prop {
+  transform-origin: 50% 85%;
+  animation: fc-prop-bob 6.2s ease-in-out var(--fc-delay, 0.4s) infinite;
+}
+
+/* Pause smoothly when user clicks the footer crowd or when scrolled out of view */
+.footer-crowd-scene[data-paused="true"] .fc-body,
+.footer-crowd-scene[data-paused="true"] .fc-head,
+.footer-crowd-scene[data-paused="true"] .fc-eyes,
+.footer-crowd-scene[data-paused="true"] .fc-hand,
+.footer-crowd-scene[data-in-view="false"] .fc-body,
+.footer-crowd-scene[data-in-view="false"] .fc-head,
+.footer-crowd-scene[data-in-view="false"] .fc-eyes,
+.footer-crowd-scene[data-in-view="false"] .fc-hand {
+  animation-play-state: paused !important;
+}
+
+@keyframes fc-breathe {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) scaleY(1.012);
+  }
+}
+
+@keyframes fc-sway {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  33% {
+    transform: translate3d(0, -2px, 0) rotate(0.85deg);
+  }
+  68% {
+    transform: translate3d(0, -1px, 0) rotate(-0.75deg);
+  }
+}
+
+@keyframes fc-head-tilt {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  26% {
+    transform: rotate(2.3deg);
+  }
+  64% {
+    transform: rotate(-1.9deg);
+  }
+}
+
+@keyframes fc-head-nod {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  38% {
+    transform: translate3d(0, 1.4px, 0) rotate(1.7deg);
+  }
+  74% {
+    transform: translate3d(0, -0.8px, 0) rotate(-1.1deg);
+  }
+}
+
+@keyframes fc-blink {
+  0%, 91%, 96.5%, 100% {
+    transform: scaleY(1);
+  }
+  93.8% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes fc-blink-double {
+  0%, 84%, 89%, 93.5%, 98%, 100% {
+    transform: scaleY(1);
+  }
+  86.5%, 95.8% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes fc-hand-phone {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  42% {
+    transform: translate3d(-1px, -2px, 0) rotate(-3.2deg);
+  }
+  75% {
+    transform: translate3d(0.5px, -0.5px, 0) rotate(1.4deg);
+  }
+}
+
+@keyframes fc-hand-wave {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  22% {
+    transform: rotate(6.5deg);
+  }
+  42% {
+    transform: rotate(-4.5deg);
+  }
+  62% {
+    transform: rotate(4deg);
+  }
+  80% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes fc-prop-bob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) rotate(-1.6deg);
+  }
+}
+
+/* Tablet responsiveness */
+@media (max-width: 1024px) {
+  .footer-crowd-scene,
+  .fc-stage {
+    min-height: clamp(250px, 34svh, 315px);
+  }
+}
+
+/* Mobile responsiveness */
+@media (max-width: 680px) {
+  .footer-crowd-scene,
+  .fc-stage {
+    min-height: clamp(235px, 34svh, 285px);
+  }
+}
+
+/* Strict accessibility compliance */
+@media (prefers-reduced-motion: reduce) {
+  .fc-stage,
+  .fc-stage * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

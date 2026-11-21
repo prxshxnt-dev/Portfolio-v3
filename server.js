@@ -43,6 +43,11 @@ const SERVER_ASSET_RULES = {
     dataUrlPattern:
       /^data:image\/(png|jpeg|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/,
   },
+  footerStanding: {
+    maxDataLen: 520000,
+    allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp']),
+    dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+  },
 };
 
 const PROJECT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -393,6 +398,7 @@ app.get('/api/site-assets', (req, res) => {
   return res.json({
     profilePicture: store.profilePicture || null,
     favicon: store.favicon || null,
+    footerStanding: store.footerStanding || null,
   });
 });
 
