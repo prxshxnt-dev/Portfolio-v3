@@ -10,6 +10,7 @@ const ROOT_DIR = __dirname;
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const ASSETS_STORE_PATH = path.join(DATA_DIR, 'site-assets.json');
 const PROJECTS_STORE_PATH = path.join(DATA_DIR, 'projects.json');
+const CROWD_POSITION_STORE_PATH = path.join(DATA_DIR, 'crowd-position.json');
 
 // Admin password authentication config (never exposed to frontend)
 const ADMIN_PASSWORD_VALUE = process.env.ADMIN_PASSWORD || 'meinkxun5022';
@@ -209,6 +210,62 @@ function readProjectsStore() {
 
 function writeProjectsStore(store) {
   writeJsonStore(PROJECTS_STORE_PATH, store);
+}
+
+function readCrowdPositionStore() {
+  return readJsonStore(CROWD_POSITION_STORE_PATH, null);
+}
+
+function writeCrowdPositionStore(record) {
+  writeJsonStore(CROWD_POSITION_STORE_PATH, record);
+}
+
+function validateAndSanitizeCrowdPosition(body) {
+  const src = body && typeof body === 'object' ? body : {};
+  const parseField = (key, min, max) => {
+    const val = Number(src[key]);
+    if (!Number.isFinite(val)) return null;
+    const rounded = Math.round(val);
+    if (rounded < min || rounded > max) return null;
+    return rounded;
+  };
+
+  const desktopBackY = parseField('desktopBackY', -35, 35);
+  const desktopFrontY = parseField('desktopFrontY', -35, 35);
+  const desktopScale = parseField('desktopScale', 55, 145);
+  const desktopPortraitY = parseField('desktopPortraitY', -25, 25);
+  const mobileBackY = parseField('mobileBackY', -35, 35);
+  const mobileFrontY = parseField('mobileFrontY', -35, 35);
+  const mobileScale = parseField('mobileScale', 55, 145);
+  const mobilePortraitY = parseField('mobilePortraitY', -25, 25);
+
+  if (
+    desktopBackY === null ||
+    desktopFrontY === null ||
+    desktopScale === null ||
+    desktopPortraitY === null ||
+    mobileBackY === null ||
+    mobileFrontY === null ||
+    mobileScale === null ||
+    mobilePortraitY === null
+  ) {
+    return { error: 'Crowd position values are out of allowed bounds.' };
+  }
+
+  return {
+    record: {
+      configType: 'crowdPosition',
+      desktopBackY,
+      desktopFrontY,
+      desktopScale,
+      desktopPortraitY,
+      mobileBackY,
+      mobileFrontY,
+      mobileScale,
+      mobilePortraitY,
+      updatedAtMs: Date.now(),
+    },
+  };
 }
 
 function isValidProjectId(id) {
@@ -457,6 +514,39 @@ app.delete('/api/admin/site-assets/:assetId', requirePasswordAdmin, (req, res) =
   } catch (err) {
     console.error('Failed to reset site asset:', err);
     return res.status(500).json({ error: 'Could not reset site asset on server.' });
+  }
+});
+
+// ---- Footer Crowd Position API (Public read + Password-admin write/reset) ----
+
+app.get('/api/crowd-position', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const record = readCrowdPositionStore();
+  return res.json({ crowdPosition: record || null });
+});
+
+app.put('/api/admin/crowd-position', requirePasswordAdmin, (req, res) => {
+  const checked = validateAndSanitizeCrowdPosition(req.body);
+  if (checked.error) {
+    return res.status(400).json({ error: checked.error });
+  }
+  try {
+    writeCrowdPositionStore(checked.record);
+    return res.json({ ok: true, crowdPosition: checked.record });
+  } catch (err) {
+    console.error('Failed to persist crowd position:', err);
+    return res.status(500).json({ error: 'Could not save crowd position on server.' });
+  }
+});
+
+app.delete('/api/admin/crowd-position', requirePasswordAdmin, (req, res) => {
+  try {
+    const resetRecord = { resetAtMs: Date.now() };
+    writeCrowdPositionStore(resetRecord);
+    return res.json({ ok: true, resetAtMs: resetRecord.resetAtMs });
+  } catch (err) {
+    console.error('Failed to reset crowd position:', err);
+    return res.status(500).json({ error: 'Could not reset crowd position on server.' });
   }
 });
 

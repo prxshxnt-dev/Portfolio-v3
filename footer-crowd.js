@@ -864,148 +864,288 @@
     return el;
   }
 
-  function mountFooterCrowd() {
-    var scenes = document.querySelectorAll('.footer-crowd-scene');
-    if (!scenes.length) return;
+  var CROWD_CACHE_KEY = 'portfolio-crowd-position-v1';
+  var MOBILE_BREAKPOINT_MQ = window.matchMedia('(max-width: 680px)');
+  var DEFAULT_CROWD_CONFIG = {
+    desktopBackY: 0,
+    desktopFrontY: 0,
+    desktopScale: 100,
+    desktopPortraitY: 0,
+    mobileBackY: 0,
+    mobileFrontY: 0,
+    mobileScale: 100,
+    mobilePortraitY: 0,
+  };
 
-    scenes.forEach(function (scene) {
-      // Avoid double mounting
-      if (scene.querySelector('.fc-stage')) return;
+  function clampInt(val, min, max, fallback) {
+    var num = typeof val === 'number' ? val : Number(val);
+    if (!isFinite(num)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(num)));
+  }
 
-      var standingPortrait = scene.querySelector('.footer-crowd-portrait');
+  function normalizeCrowdConfig(raw) {
+    var src = raw && typeof raw === 'object' ? raw : {};
+    return {
+      desktopBackY: clampInt(src.desktopBackY, -35, 35, 0),
+      desktopFrontY: clampInt(src.desktopFrontY, -35, 35, 0),
+      desktopScale: clampInt(src.desktopScale, 55, 145, 100),
+      desktopPortraitY: clampInt(src.desktopPortraitY, -25, 25, 0),
+      mobileBackY: clampInt(src.mobileBackY, -35, 35, 0),
+      mobileFrontY: clampInt(src.mobileFrontY, -35, 35, 0),
+      mobileScale: clampInt(src.mobileScale, 55, 145, 100),
+      mobilePortraitY: clampInt(src.mobilePortraitY, -25, 25, 0),
+    };
+  }
 
-      var stage = document.createElement('div');
-      stage.className = 'fc-stage';
+  function readGlobalCrowdConfig() {
+    if (window.__PORTFOLIO_CROWD_POSITION__ && typeof window.__PORTFOLIO_CROWD_POSITION__ === 'object') {
+      return normalizeCrowdConfig(window.__PORTFOLIO_CROWD_POSITION__);
+    }
+    try {
+      var raw = localStorage.getItem(CROWD_CACHE_KEY);
+      if (raw) {
+        return normalizeCrowdConfig(JSON.parse(raw));
+      }
+    } catch (e) {
+      // Ignore storage access errors
+    }
+    return normalizeCrowdConfig(DEFAULT_CROWD_CONFIG);
+  }
 
-      var backLayer = document.createElement('div');
-      backLayer.className = 'fc-row fc-row-back';
-      backLayer.setAttribute('aria-hidden', 'true');
+  function pickViewportSettings(cfg, forcedMode) {
+    var mode = forcedMode || (MOBILE_BREAKPOINT_MQ.matches ? 'mobile' : 'desktop');
+    if (mode === 'mobile') {
+      return {
+        backY: cfg.mobileBackY,
+        frontY: cfg.mobileFrontY,
+        scale: cfg.mobileScale,
+        portraitY: cfg.mobilePortraitY,
+      };
+    }
+    return {
+      backY: cfg.desktopBackY,
+      frontY: cfg.desktopFrontY,
+      scale: cfg.desktopScale,
+      portraitY: cfg.desktopPortraitY,
+    };
+  }
 
-      var frontLayer = document.createElement('div');
-      frontLayer.className = 'fc-row fc-row-front';
-      frontLayer.setAttribute('aria-hidden', 'true');
+  function normalizeViewportSettings(raw) {
+    var src = raw && typeof raw === 'object' ? raw : {};
+    return {
+      backY: clampInt(src.backY, -35, 35, 0),
+      frontY: clampInt(src.frontY, -35, 35, 0),
+      scale: clampInt(src.scale, 55, 145, 100),
+      portraitY: clampInt(src.portraitY, -25, 25, 0),
+    };
+  }
 
-      // Exact 3-plane sandwich: back crowd (z:1) -> standing portrait (z:2) -> front crowd (z:3)
-      stage.appendChild(backLayer);
+  function mountScene(scene, opts) {
+    if (!scene) return null;
+    opts = opts || {};
+
+    if (scene.__fcController) {
+      if (opts.settings) {
+        scene.__fcController.update(opts.settings);
+      }
+      return scene.__fcController;
+    }
+
+    var isManual = Boolean(opts.manual || scene.dataset.crowdManual === 'true');
+    var activeSettings = isManual
+      ? normalizeViewportSettings(opts.settings)
+      : pickViewportSettings(readGlobalCrowdConfig());
+
+    var standingPortrait = scene.querySelector('.footer-crowd-portrait');
+
+    var stage = document.createElement('div');
+    stage.className = 'fc-stage';
+
+    var backLayer = document.createElement('div');
+    backLayer.className = 'fc-row fc-row-back';
+    backLayer.setAttribute('aria-hidden', 'true');
+
+    var frontLayer = document.createElement('div');
+    frontLayer.className = 'fc-row fc-row-front';
+    frontLayer.setAttribute('aria-hidden', 'true');
+
+    // Exact 3-plane sandwich: back crowd (z:1) -> standing portrait (z:2) -> front crowd (z:3)
+    stage.appendChild(backLayer);
+    if (standingPortrait) {
+      stage.appendChild(standingPortrait);
+    }
+    stage.appendChild(frontLayer);
+    scene.appendChild(stage);
+
+    var paused = false;
+    var reduced = reduceMQ.matches;
+    var inView = true;
+    var destroyed = false;
+    var width = 0;
+    var height = 0;
+    var maxW = 0;
+    var spanX = 0;
+    var clock = 0;
+    var lastTs = 0;
+    var rafId = 0;
+    var walkers = [];
+
+    function applySettingsInPlace() {
+      var scaleMul = activeSettings.scale / 100;
       if (standingPortrait) {
-        stage.appendChild(standingPortrait);
+        standingPortrait.style.setProperty('--fc-portrait-y', activeSettings.portraitY + '%');
       }
-      stage.appendChild(frontLayer);
-      scene.appendChild(stage);
+      stage.style.setProperty('--fc-portrait-y', activeSettings.portraitY + '%');
 
-      var paused = false;
-      var reduced = reduceMQ.matches;
-      var inView = true;
-      var width = 0;
-      var height = 0;
-      var maxW = 0;
-      var spanX = 0;
-      var clock = 0;
-      var lastTs = 0;
-      var rafId = 0;
-      var walkers = [];
+      if (!walkers.length || !height) return;
 
-      function buildWalkers() {
-        var cw = stage.clientWidth;
-        var ch = stage.clientHeight;
-        if (!cw || !ch) return;
-        if (Math.abs(cw - width) < 4 && Math.abs(ch - height) < 4 && walkers.length) return;
+      var largest = Math.max(24, height * 0.58 * scaleMul * SVG_ASPECT_FRONT);
+      for (var i = 0; i < walkers.length; i++) {
+        var p = walkers[i];
+        var hPct = p.baseH * scaleMul;
+        var yPct = p.baseY + (p.lane === 'back' ? activeSettings.backY : activeSettings.frontY);
+        p.el.style.setProperty('--fc-h', hPct.toFixed(1) + '%');
+        p.el.style.setProperty('--fc-y', yPct.toFixed(1) + '%');
+        p.w = (hPct / 100) * height * p.aspect;
+        if (p.w > largest) largest = p.w;
+      }
+      maxW = largest;
+      spanX = width + maxW * 1.4;
+      renderFrame();
+    }
 
-        width = cw;
-        height = ch;
-
-        // Exact 50/50 traffic split: half walking behind the portrait, half walking in front
-        var approxCharW = ch * 0.58 * SVG_ASPECT_FRONT;
-        var laneCount = Math.max(7, Math.min(16, Math.round((cw / approxCharW) * 1.15)));
-
-        backLayer.textContent = '';
-        frontLayer.textContent = '';
-        walkers = [];
-
-        var i, spec, hPct, yPct, hPx, wPx, speed, phase, el;
-
-        // Back 50%: moves left -> right (+1) behind the standing portrait (small scale, standing up to shoulder height)
-        for (i = 0; i < laneCount; i++) {
-          spec = BACK_CAST[i % BACK_CAST.length];
-          hPct = spec.h + (hash(i * 13 + 3) - 0.5) * 3.0;
-          yPct = spec.y + (hash(i * 19 + 7) - 0.5) * 1.5;
-          hPx = (hPct / 100) * ch;
-          wPx = hPx * SVG_ASPECT_BACK;
-          speed = 0.68 * (0.9 + 0.2 * hash(i * 29 + 11));
-          phase = (i + 0.42 * hash(i * 41 + 5)) / laneCount;
-          el = buildWalkerNode(spec, 1, hPct, yPct);
-          backLayer.appendChild(el);
-          walkers.push({
-            el: el,
-            w: wPx,
-            speed: speed,
-            phase: phase,
-            direction: 1,
-            bobAmp: 3.0 * Math.min(1.15, ch / 340),
-          });
-        }
-
-        // Front 50%: moves right -> left (-1) in front of the standing portrait (same small scale)
-        for (i = 0; i < laneCount; i++) {
-          spec = FRONT_CAST[i % FRONT_CAST.length];
-          hPct = spec.h + (hash(i * 17 + 23) - 0.5) * 2.5;
-          yPct = spec.y + (hash(i * 31 + 9) - 0.5) * 1.8;
-          hPx = (hPct / 100) * ch;
-          wPx = hPx * SVG_ASPECT_FRONT;
-          speed = 1.02 * (0.9 + 0.2 * hash(i * 37 + 19));
-          phase = (i + 0.38 * hash(i * 47 + 13)) / laneCount;
-          el = buildWalkerNode(spec, -1, hPct, yPct);
-          frontLayer.appendChild(el);
-          walkers.push({
-            el: el,
-            w: wPx,
-            speed: speed,
-            phase: phase,
-            direction: -1,
-            bobAmp: (spec.child ? 3.2 : 3.8) * Math.min(1.15, ch / 340),
-          });
-        }
-
-        maxW = walkers.reduce(function (m, p) {
-          return Math.max(m, p.w);
-        }, approxCharW);
-        spanX = cw + maxW * 1.4;
-        renderFrame();
+    function buildWalkers() {
+      if (destroyed) return;
+      var cw = stage.clientWidth;
+      var ch = stage.clientHeight;
+      if (!cw || !ch) return;
+      if (Math.abs(cw - width) < 4 && Math.abs(ch - height) < 4 && walkers.length) {
+        applySettingsInPlace();
+        return;
       }
 
-      function renderFrame() {
-        var pad = maxW * 0.7;
-        for (var i = 0; i < walkers.length; i++) {
-          var p = walkers[i];
-          var t = p.phase + (clock * p.speed) / 10;
-          var frac = t - Math.floor(t);
-          var centerX = (p.direction === 1 ? frac : 1 - frac) * spanX - pad;
-          var drawX = centerX - p.w * 0.5;
-          var bob = reduced
-            ? 0
-            : (1 - Math.cos((clock * p.speed + 10 * p.phase) * Math.PI * 4)) * p.bobAmp;
-          p.el.style.transform =
-            'translate3d(' + drawX.toFixed(1) + 'px,' + (-bob).toFixed(1) + 'px,0)';
-        }
+      width = cw;
+      height = ch;
+
+      // Exact 50/50 traffic split: half walking behind the portrait, half walking in front
+      var approxCharW = ch * 0.58 * SVG_ASPECT_FRONT;
+      var laneCount = Math.max(7, Math.min(16, Math.round((cw / approxCharW) * 1.15)));
+      var scaleMul = activeSettings.scale / 100;
+
+      backLayer.textContent = '';
+      frontLayer.textContent = '';
+      walkers = [];
+
+      var i, spec, baseH, baseY, hPct, yPct, hPx, wPx, speed, phase, el;
+
+      // Back 50%: moves left -> right (+1) behind the standing portrait (small scale, standing up to shoulder height)
+      for (i = 0; i < laneCount; i++) {
+        spec = BACK_CAST[i % BACK_CAST.length];
+        baseH = spec.h + (hash(i * 13 + 3) - 0.5) * 3.0;
+        baseY = spec.y + (hash(i * 19 + 7) - 0.5) * 1.5;
+        hPct = baseH * scaleMul;
+        yPct = baseY + activeSettings.backY;
+        hPx = (hPct / 100) * ch;
+        wPx = hPx * SVG_ASPECT_BACK;
+        speed = 0.68 * (0.9 + 0.2 * hash(i * 29 + 11));
+        phase = (i + 0.42 * hash(i * 41 + 5)) / laneCount;
+        el = buildWalkerNode(spec, 1, hPct, yPct);
+        backLayer.appendChild(el);
+        walkers.push({
+          el: el,
+          lane: 'back',
+          baseH: baseH,
+          baseY: baseY,
+          aspect: SVG_ASPECT_BACK,
+          w: wPx,
+          speed: speed,
+          phase: phase,
+          direction: 1,
+          bobAmp: 3.0 * Math.min(1.15, ch / 340),
+        });
       }
 
-      function tick(now) {
-        if (lastTs) {
-          clock += Math.min((now - lastTs) / 1000, 0.05);
-        }
-        lastTs = now;
-        renderFrame();
-        rafId = requestAnimationFrame(tick);
+      // Front 50%: moves right -> left (-1) in front of the standing portrait (same small scale)
+      for (i = 0; i < laneCount; i++) {
+        spec = FRONT_CAST[i % FRONT_CAST.length];
+        baseH = spec.h + (hash(i * 17 + 23) - 0.5) * 2.5;
+        baseY = spec.y + (hash(i * 31 + 9) - 0.5) * 1.8;
+        hPct = baseH * scaleMul;
+        yPct = baseY + activeSettings.frontY;
+        hPx = (hPct / 100) * ch;
+        wPx = hPx * SVG_ASPECT_FRONT;
+        speed = 1.02 * (0.9 + 0.2 * hash(i * 37 + 19));
+        phase = (i + 0.38 * hash(i * 47 + 13)) / laneCount;
+        el = buildWalkerNode(spec, -1, hPct, yPct);
+        frontLayer.appendChild(el);
+        walkers.push({
+          el: el,
+          lane: 'front',
+          baseH: baseH,
+          baseY: baseY,
+          aspect: SVG_ASPECT_FRONT,
+          w: wPx,
+          speed: speed,
+          phase: phase,
+          direction: -1,
+          bobAmp: (spec.child ? 3.2 : 3.8) * Math.min(1.15, ch / 340),
+        });
       }
 
-      function syncState() {
-        reduced = reduceMQ.matches;
-        var active = inView && !document.hidden && !paused && !reduced;
+      if (standingPortrait) {
+        standingPortrait.style.setProperty('--fc-portrait-y', activeSettings.portraitY + '%');
+      }
+      stage.style.setProperty('--fc-portrait-y', activeSettings.portraitY + '%');
 
+      maxW = walkers.reduce(function (m, p) {
+        return Math.max(m, p.w);
+      }, approxCharW * scaleMul);
+      spanX = cw + maxW * 1.4;
+      renderFrame();
+    }
+
+    function renderFrame() {
+      var pad = maxW * 0.7;
+      for (var i = 0; i < walkers.length; i++) {
+        var p = walkers[i];
+        var t = p.phase + (clock * p.speed) / 10;
+        var frac = t - Math.floor(t);
+        var centerX = (p.direction === 1 ? frac : 1 - frac) * spanX - pad;
+        var drawX = centerX - p.w * 0.5;
+        var bob = reduced
+          ? 0
+          : (1 - Math.cos((clock * p.speed + 10 * p.phase) * Math.PI * 4)) * p.bobAmp;
+        p.el.style.transform =
+          'translate3d(' + drawX.toFixed(1) + 'px,' + (-bob).toFixed(1) + 'px,0)';
+      }
+    }
+
+    function tick(now) {
+      if (destroyed || !scene.isConnected) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+        return;
+      }
+      if (lastTs) {
+        clock += Math.min((now - lastTs) / 1000, 0.05);
+      }
+      lastTs = now;
+      renderFrame();
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function syncState() {
+      if (destroyed) return;
+      reduced = reduceMQ.matches;
+      var active = inView && !document.hidden && !paused && !reduced && scene.isConnected;
+
+      if (scene.tagName === 'BUTTON') {
         scene.disabled = reduced;
-        scene.dataset.ready = 'true';
-        scene.dataset.paused = String(paused || reduced);
-        scene.dataset.inView = String(inView && !document.hidden);
+      }
+      scene.dataset.ready = 'true';
+      scene.dataset.paused = String(paused || reduced);
+      scene.dataset.inView = String(inView && !document.hidden);
+      if (!isManual) {
         scene.setAttribute('aria-pressed', String(paused || reduced));
         scene.setAttribute(
           'aria-label',
@@ -1013,53 +1153,153 @@
             ? 'Illustrated cartoon crowd. Resume crowd animation'
             : 'Illustrated cartoon crowd. Pause crowd animation'
         );
-
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-        lastTs = 0;
-        if (walkers.length) renderFrame();
-        if (active) {
-          rafId = requestAnimationFrame(tick);
-        }
       }
 
-      scene.addEventListener('click', function () {
-        if (reduceMQ.matches) return;
-        paused = !paused;
-        syncState();
-      });
-
-      if ('IntersectionObserver' in window) {
-        new IntersectionObserver(
-          function (entries) {
-            inView = Boolean(entries[0] && entries[0].isIntersecting);
-            syncState();
-          },
-          { rootMargin: '120px' }
-        ).observe(scene);
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+      lastTs = 0;
+      if (walkers.length) renderFrame();
+      if (active) {
+        rafId = requestAnimationFrame(tick);
       }
+    }
 
-      if ('ResizeObserver' in window) {
-        new ResizeObserver(function () {
-          buildWalkers();
-          syncState();
-        }).observe(stage);
-      } else {
-        window.addEventListener('resize', function () {
-          buildWalkers();
-          syncState();
-        });
+    function onSceneClick() {
+      if (reduceMQ.matches || isManual) return;
+      paused = !paused;
+      syncState();
+    }
+
+    function onGlobalConfigChanged(ev) {
+      if (destroyed || isManual) return;
+      var cfg = ev && ev.detail ? normalizeCrowdConfig(ev.detail) : readGlobalCrowdConfig();
+      activeSettings = pickViewportSettings(cfg);
+      applySettingsInPlace();
+    }
+
+    function onBreakpointChange() {
+      if (destroyed || isManual) return;
+      activeSettings = pickViewportSettings(readGlobalCrowdConfig());
+      applySettingsInPlace();
+    }
+
+    function onResizeFallback() {
+      if (destroyed) return;
+      if (!isManual) {
+        activeSettings = pickViewportSettings(readGlobalCrowdConfig());
       }
-
-      document.addEventListener('visibilitychange', syncState);
-      if (reduceMQ.addEventListener) {
-        reduceMQ.addEventListener('change', syncState);
-      }
-
       buildWalkers();
       syncState();
+    }
+
+    if (!isManual) {
+      scene.addEventListener('click', onSceneClick);
+      window.addEventListener('portfolio:crowd-position-changed', onGlobalConfigChanged);
+      if (MOBILE_BREAKPOINT_MQ.addEventListener) {
+        MOBILE_BREAKPOINT_MQ.addEventListener('change', onBreakpointChange);
+      }
+    }
+
+    var io = null;
+    if ('IntersectionObserver' in window) {
+      io = new IntersectionObserver(
+        function (entries) {
+          inView = Boolean(entries[0] && entries[0].isIntersecting);
+          syncState();
+        },
+        { rootMargin: '120px' }
+      );
+      io.observe(scene);
+    }
+
+    var ro = null;
+    if ('ResizeObserver' in window) {
+      ro = new ResizeObserver(function () {
+        if (!isManual) {
+          activeSettings = pickViewportSettings(readGlobalCrowdConfig());
+        }
+        buildWalkers();
+        syncState();
+      });
+      ro.observe(stage);
+    } else {
+      window.addEventListener('resize', onResizeFallback);
+    }
+
+    document.addEventListener('visibilitychange', syncState);
+    if (reduceMQ.addEventListener) {
+      reduceMQ.addEventListener('change', syncState);
+    }
+
+    buildWalkers();
+    syncState();
+
+    var controller = {
+      update: function (nextSettings) {
+        if (destroyed) return;
+        activeSettings = normalizeViewportSettings(nextSettings);
+        applySettingsInPlace();
+      },
+      refreshLayout: function () {
+        if (destroyed) return;
+        width = 0;
+        height = 0;
+        buildWalkers();
+        syncState();
+      },
+      destroy: function () {
+        if (destroyed) return;
+        destroyed = true;
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+        if (io) io.disconnect();
+        if (ro) ro.disconnect();
+        window.removeEventListener('resize', onResizeFallback);
+        window.removeEventListener('portfolio:crowd-position-changed', onGlobalConfigChanged);
+        if (MOBILE_BREAKPOINT_MQ.removeEventListener) {
+          MOBILE_BREAKPOINT_MQ.removeEventListener('change', onBreakpointChange);
+        }
+        document.removeEventListener('visibilitychange', syncState);
+        if (reduceMQ.removeEventListener) {
+          reduceMQ.removeEventListener('change', syncState);
+        }
+        scene.removeEventListener('click', onSceneClick);
+        delete scene.__fcController;
+      },
+    };
+
+    scene.__fcController = controller;
+    return controller;
+  }
+
+  function mountFooterCrowd() {
+    var scenes = document.querySelectorAll('.footer-crowd-scene');
+    if (!scenes.length) return;
+
+    scenes.forEach(function (scene) {
+      if (scene.dataset.crowdManual === 'true') return;
+      mountScene(scene, { manual: false });
     });
   }
+
+  window.__PORTFOLIO_CROWD_API__ = {
+    mountScene: mountScene,
+    updateScene: function (scene, settings) {
+      if (scene && scene.__fcController) {
+        scene.__fcController.update(settings);
+      }
+    },
+    refreshScene: function (scene) {
+      if (scene && scene.__fcController) {
+        scene.__fcController.refreshLayout();
+      }
+    },
+    destroyScene: function (scene) {
+      if (scene && scene.__fcController) {
+        scene.__fcController.destroy();
+      }
+    },
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', mountFooterCrowd, { once: true });

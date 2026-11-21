@@ -2,13 +2,13 @@
 
 ## 1. Data Invariants
 1. **Strict Asset Slot Allowlist**: Only three documents may ever exist or be read under `/siteAssets/{assetId}`: `profilePicture`, `favicon`, and `footerStanding`. All other document IDs are rejected.
-2. **Strict Config Slot Allowlist**: Only `projectsIndex` may ever exist or be read under `/portfolioConfig/{configId}`.
+2. **Strict Config Slot Allowlist**: Only `projectsIndex` and `crowdPosition` may ever exist or be read under `/portfolioConfig/{configId}`.
 3. **Path Variable Hardening for Projects**: `/projects/{projectId}` requires `projectId` to match `^[a-zA-Z0-9_\-]+$` with length `1..64`.
-4. **No Collection Enumeration (`list`)**: `allow list: if false;` on `/siteAssets`, `/portfolioConfig`, and `/projects`. Clients always fetch `/portfolioConfig/projectsIndex` and individual `/projects/{id}` documents via `getDoc`.
+4. **No Collection Enumeration (`list`)**: `allow list: if false;` on `/siteAssets`, `/portfolioConfig`, and `/projects`. Clients always fetch `/portfolioConfig/projectsIndex`, `/portfolioConfig/crowdPosition`, and individual `/projects/{id}` documents via `getDoc`.
 5. **Exclusive Owner Admin Writes Only**: Creating, updating, or deleting any document requires a Google-authenticated user with `request.auth.token.email_verified == true` AND `request.auth.token.email.lower() in ['meinkxun@gmail.com', 'prashant260208@gmail.com']`.
 6. **Immutable Keys & Identity Integrity**: `assetType`, `configType`, and project `id` must match their path variables and cannot change on update; `updatedBy` must strictly equal `request.auth.uid`.
 7. **Temporal Integrity**: `updatedAt` must strictly equal `request.time` (server timestamp).
-8. **Strict Schema, URL Safety & Payload Bounds**: No shadow fields (`hasAll` + `hasOnly` on create, `affectedKeys().hasOnly(...)` on update). All URLs reject `javascript:` / `data:text/html` schemes. Thumbnails and attached project files are bounded to `<= 360000` bytes each, `stack` bounded to `<= 16` items, `projectIds` bounded to `<= 20` items, `deletedDefaultIds` bounded to `<= 10` items.
+8. **Strict Schema, URL Safety & Payload Bounds**: No shadow fields (`hasAll` + `hasOnly` on create, `affectedKeys().hasOnly(...)` on update). All URLs reject `javascript:` / `data:text/html` schemes. Thumbnails and attached project files are bounded to `<= 360000` bytes each, `stack` bounded to `<= 16` items, `projectIds` bounded to `<= 20` items, `deletedDefaultIds` bounded to `<= 10` items, and `crowdPosition` numeric offsets/scales strictly bounded to safe integer ranges (`-35..35`, `55..145`, `-25..25`).
 9. **Default-Deny All Other Paths**: Any other collection is unconditionally denied by the root `match /{document=**}` rule.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads

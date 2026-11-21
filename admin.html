@@ -9,6 +9,7 @@
   <title>Admin — Prashant Kumar</title>
   <link rel="preload" href="/_next/static/immutable/media/237858b39a32779d-s.p.1ii7211jqpzi_.woff2" as="font" crossorigin="" type="font/woff2" />
   <link rel="stylesheet" href="/_next/static/immutable/chunks/3wzhiz_0_ab23.css" />
+  <link rel="stylesheet" href="/footer-crowd.css" />
   <style>
     .admin-shell {
       min-height: 100svh;
@@ -979,10 +980,213 @@
       font-size: 14px;
     }
 
+    /* ---- Footer Crowd Position Adjuster ---- */
+    .admin-crowd-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .admin-device-switch {
+      display: inline-flex;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--sc-canvas);
+    }
+
+    .admin-device-btn {
+      min-height: 36px;
+      padding: 6px 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--sc-ink-soft);
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+
+    .admin-device-btn:hover {
+      color: var(--sc-ink);
+    }
+
+    .admin-device-btn.is-active {
+      background: var(--sc-ink);
+      color: var(--sc-canvas);
+    }
+
+    .admin-device-bp {
+      font-size: 11px;
+      font-weight: 500;
+      opacity: 0.72;
+    }
+
+    .admin-crowd-preview-shell {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--sc-canvas);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .admin-crowd-preview-bar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--sc-ink-soft);
+    }
+
+    .admin-crowd-preview-frame {
+      width: 100%;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(20, 20, 20, 0.14);
+      background: #faf9f6;
+      transition: max-width 0.24s ease;
+    }
+
+    .admin-crowd-preview-frame.is-mobile {
+      max-width: 360px;
+      border-radius: 22px;
+      border: 2px solid var(--sc-ink);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.12);
+    }
+
+    .footer-crowd-scene.admin-crowd-preview-scene {
+      margin-top: 0;
+      border: 0;
+      width: 100%;
+      height: 310px;
+      min-height: 310px;
+      cursor: default;
+    }
+
+    .footer-crowd-scene.admin-crowd-preview-scene .fc-stage {
+      height: 310px;
+      min-height: 310px;
+    }
+
+    .admin-crowd-preview-frame.is-mobile .footer-crowd-scene.admin-crowd-preview-scene,
+    .admin-crowd-preview-frame.is-mobile .footer-crowd-scene.admin-crowd-preview-scene .fc-stage {
+      height: 250px;
+      min-height: 250px;
+    }
+
+    .admin-crowd-sliders {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .admin-slider-card {
+      padding: 14px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--sc-canvas);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .admin-slider-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .admin-slider-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--sc-ink);
+    }
+
+    .admin-slider-val {
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--sc-ink);
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--sc-surface);
+      white-space: nowrap;
+    }
+
+    .admin-slider-desc {
+      margin: -4px 0 0;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--sc-ink-soft);
+    }
+
+    .admin-range-input {
+      width: 100%;
+      height: 6px;
+      accent-color: var(--sc-ink);
+      cursor: pointer;
+    }
+
+    .admin-slider-ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--sc-ink-soft);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .admin-crowd-summary-strip {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .admin-crowd-summary-pill {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--sc-canvas);
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--sc-ink-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .admin-crowd-summary-pill.is-active {
+      border-color: var(--sc-ink);
+    }
+
+    .admin-crowd-summary-pill strong {
+      font-size: 12px;
+      color: var(--sc-ink);
+    }
+
+    .admin-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
     @media (max-width: 860px) {
       .admin-grid,
       .admin-form-grid,
-      .admin-media-grid {
+      .admin-media-grid,
+      .admin-crowd-sliders,
+      .admin-crowd-summary-strip {
         grid-template-columns: 1fr;
       }
 
@@ -1061,6 +1265,7 @@
     <main id="admin-root" class="admin-main" aria-live="polite"></main>
   </div>
 
+  <script src="/footer-crowd.js" defer></script>
   <script src="/public-gen/site-assets.js" defer></script>
   <script src="/public-gen/admin-app.js" defer></script>
 </body>

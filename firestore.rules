@@ -20,7 +20,7 @@ service cloud.firestore {
     }
 
     function isValidConfigId(configId) {
-      return configId == 'projectsIndex';
+      return configId in ['projectsIndex', 'crowdPosition'];
     }
 
     function isValidProjectId(projectId) {
@@ -129,6 +129,55 @@ service cloud.firestore {
         data.deletedDefaultIds is list &&
         data.deletedDefaultIds.size() <= 10 &&
         (data.deletedDefaultIds.size() == 0 || isValidProjectId(data.deletedDefaultIds[0])) &&
+        data.updatedBy is string &&
+        data.updatedBy.size() >= 1 &&
+        data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidCrowdPosition(data, configId) {
+      return data.keys().hasAll([
+          'configType',
+          'desktopBackY',
+          'desktopFrontY',
+          'desktopScale',
+          'desktopPortraitY',
+          'mobileBackY',
+          'mobileFrontY',
+          'mobileScale',
+          'mobilePortraitY',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'configType',
+          'desktopBackY',
+          'desktopFrontY',
+          'desktopScale',
+          'desktopPortraitY',
+          'mobileBackY',
+          'mobileFrontY',
+          'mobileScale',
+          'mobilePortraitY',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.configType is string &&
+        data.configType == configId &&
+        isIntInRange(data.desktopBackY, -35, 35) &&
+        isIntInRange(data.desktopFrontY, -35, 35) &&
+        isIntInRange(data.desktopScale, 55, 145) &&
+        isIntInRange(data.desktopPortraitY, -25, 25) &&
+        isIntInRange(data.mobileBackY, -35, 35) &&
+        isIntInRange(data.mobileFrontY, -35, 35) &&
+        isIntInRange(data.mobileScale, 55, 145) &&
+        isIntInRange(data.mobilePortraitY, -25, 25) &&
         data.updatedBy is string &&
         data.updatedBy.size() >= 1 &&
         data.updatedBy.size() <= 128 &&
@@ -265,24 +314,48 @@ service cloud.firestore {
         && isAdmin();
     }
 
-    // Portfolio configuration manifest (projectsIndex)
+    // Portfolio configuration documents (projectsIndex, crowdPosition)
     match /portfolioConfig/{configId} {
       allow get: if isValidConfigId(configId);
       allow list: if false;
       allow create: if isVerifiedUser()
         && isValidConfigId(configId)
-        && isValidProjectsIndex(incoming(), configId)
+        && (
+          (configId == 'projectsIndex' && isValidProjectsIndex(incoming(), configId)) ||
+          (configId == 'crowdPosition' && isValidCrowdPosition(incoming(), configId))
+        )
         && isAdmin();
       allow update: if isVerifiedUser()
         && isValidConfigId(configId)
-        && isValidProjectsIndex(incoming(), configId)
         && incoming().configType == existing().configType
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'projectIds',
-          'deletedDefaultIds',
-          'updatedBy',
-          'updatedAt'
-        ])
+        && (
+          (
+            configId == 'projectsIndex' &&
+            isValidProjectsIndex(incoming(), configId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'projectIds',
+              'deletedDefaultIds',
+              'updatedBy',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            configId == 'crowdPosition' &&
+            isValidCrowdPosition(incoming(), configId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'desktopBackY',
+              'desktopFrontY',
+              'desktopScale',
+              'desktopPortraitY',
+              'mobileBackY',
+              'mobileFrontY',
+              'mobileScale',
+              'mobilePortraitY',
+              'updatedBy',
+              'updatedAt'
+            ])
+          )
+        )
         && isAdmin();
       allow delete: if isVerifiedUser()
         && isValidConfigId(configId)

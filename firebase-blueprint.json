@@ -98,6 +98,74 @@
         "updatedAt"
       ]
     },
+    "CrowdPosition": {
+      "title": "CrowdPosition",
+      "description": "Separate desktop and mobile vertical offset and scale settings for the animated footer crowd and standing portrait.",
+      "type": "object",
+      "properties": {
+        "configType": {
+          "type": "string",
+          "enum": ["crowdPosition"],
+          "description": "Fixed config document type matching document ID."
+        },
+        "desktopBackY": {
+          "type": "number",
+          "description": "Desktop back-lane crowd vertical offset percentage (-35..35)."
+        },
+        "desktopFrontY": {
+          "type": "number",
+          "description": "Desktop front-lane crowd vertical offset percentage (-35..35)."
+        },
+        "desktopScale": {
+          "type": "number",
+          "description": "Desktop crowd character size scale percentage (55..145)."
+        },
+        "desktopPortraitY": {
+          "type": "number",
+          "description": "Desktop standing portrait vertical offset percentage (-25..25)."
+        },
+        "mobileBackY": {
+          "type": "number",
+          "description": "Mobile back-lane crowd vertical offset percentage (-35..35)."
+        },
+        "mobileFrontY": {
+          "type": "number",
+          "description": "Mobile front-lane crowd vertical offset percentage (-35..35)."
+        },
+        "mobileScale": {
+          "type": "number",
+          "description": "Mobile crowd character size scale percentage (55..145)."
+        },
+        "mobilePortraitY": {
+          "type": "number",
+          "description": "Mobile standing portrait vertical offset percentage (-25..25)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Authenticated admin UID that updated the crowd position."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp validated against request.time."
+        }
+      },
+      "required": [
+        "configType",
+        "desktopBackY",
+        "desktopFrontY",
+        "desktopScale",
+        "desktopPortraitY",
+        "mobileBackY",
+        "mobileFrontY",
+        "mobileScale",
+        "mobilePortraitY",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
     "Project": {
       "title": "Project",
       "description": "A featured portfolio project folder with thumbnail, links, tech stack, and optional downloadable project file.",

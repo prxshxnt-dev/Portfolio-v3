@@ -20,6 +20,15 @@ import {
   type ProjectsIndexState,
   type RawProjectRecord,
 } from './projects-data';
+import {
+  CROWD_POSITION_CACHE_KEY,
+  applyCrowdPositionToDom,
+  isDefaultCrowdPosition,
+  normalizeCrowdPosition,
+  readCrowdPositionCache,
+  writeCrowdPositionCache,
+  type CrowdPositionConfig,
+} from './crowd-position';
 
 export const CACHE_KEYS: Record<SiteAssetId, string> = {
   profilePicture: 'portfolio-asset-profilePicture',
@@ -51,7 +60,7 @@ interface CachedAsset {
 const PROFILE_IMG_SELECTOR =
   '.hero-portrait-link img, .bio-portrait img, .portrait-face-front img, .portrait-face-back img';
 
-const FOOTER_STANDING_IMG_SELECTOR = 'img.footer-crowd-portrait';
+const FOOTER_STANDING_IMG_SELECTOR = 'img.footer-crowd-portrait:not([data-admin-preview="true"])';
 
 function readCache(assetId: SiteAssetId): CachedAsset | null {
   try {
@@ -963,6 +972,80 @@ export async function syncProjects(): Promise<void> {
   }
 }
 
+interface ServerCrowdPositionResponse {
+  crowdPosition?: CrowdPositionConfig | null;
+}
+
+async function fetchServerCrowdPosition(): Promise<CrowdPositionConfig | null> {
+  try {
+    const res = await fetch('/api/crowd-position', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as ServerCrowdPositionResponse;
+    if (!data.crowdPosition || typeof data.crowdPosition !== 'object') return null;
+    return normalizeCrowdPosition(data.crowdPosition);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchFirestoreCrowdPosition(): Promise<CrowdPositionConfig | null> {
+  const path = 'portfolioConfig/crowdPosition';
+  try {
+    const snap = await getDoc(doc(db, 'portfolioConfig', 'crowdPosition'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const ts = data.updatedAt as { toMillis?: () => number } | null | undefined;
+    const updatedAtMs = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : 1;
+    return normalizeCrowdPosition({
+      ...data,
+      updatedAtMs,
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.GET, path);
+    } catch {
+      // Non-fatal on public portfolio pages
+    }
+    return null;
+  }
+}
+
+function resolveCrowdPosition(
+  fsCfg: CrowdPositionConfig | null,
+  srvCfg: CrowdPositionConfig | null
+): CrowdPositionConfig | null {
+  const fsTime = fsCfg?.updatedAtMs || 0;
+  const srvReset = srvCfg?.resetAtMs || 0;
+  const srvTime = srvCfg?.updatedAtMs || 0;
+
+  if (srvReset > 0 && srvReset >= fsTime && srvReset >= srvTime) {
+    return null;
+  }
+
+  const validSrv = srvCfg && srvTime > 0 ? srvCfg : null;
+  const validFs = fsCfg && fsTime > 0 ? fsCfg : null;
+
+  let chosen: CrowdPositionConfig | null = null;
+  if (validSrv && validFs) {
+    chosen = srvTime >= fsTime ? validSrv : validFs;
+  } else {
+    chosen = validSrv || validFs || null;
+  }
+
+  if (!chosen || isDefaultCrowdPosition(chosen)) return null;
+  return chosen;
+}
+
+export async function syncCrowdPosition(): Promise<void> {
+  const [srvCfg, fsCfg] = await Promise.all([
+    fetchServerCrowdPosition(),
+    fetchFirestoreCrowdPosition(),
+  ]);
+  const resolved = resolveCrowdPosition(fsCfg, srvCfg);
+  writeCrowdPositionCache(resolved);
+  applyCrowdPositionToDom(resolved);
+}
+
 export async function syncFromFirestore(): Promise<void> {
   const [serverAssets, fsProfile, fsFavicon, fsFooterStanding] = await Promise.all([
     fetchServerAssets(),
@@ -994,7 +1077,7 @@ export async function syncFromFirestore(): Promise<void> {
   writeCache('footerStanding', resolvedFooterStanding);
   applyFooterStandingImage(resolvedFooterStanding ? resolvedFooterStanding.dataUrl : null);
 
-  await syncProjects();
+  await Promise.all([syncCrowdPosition(), syncProjects()]);
 }
 
 function hydrateProjectsFromCache(): void {
@@ -1037,6 +1120,11 @@ function hydrateFromCache(): void {
     applyFooterStandingImage(cachedFooterStanding.dataUrl);
   }
 
+  const cachedCrowd = readCrowdPositionCache();
+  if (cachedCrowd) {
+    applyCrowdPositionToDom(cachedCrowd);
+  }
+
   hydrateProjectsFromCache();
 }
 
@@ -1055,6 +1143,9 @@ function bootSiteAssets(): void {
     } else if (event.key === CACHE_KEYS.footerStanding) {
       const next = readCache('footerStanding');
       applyFooterStandingImage(next ? next.dataUrl : null);
+    } else if (event.key === CROWD_POSITION_CACHE_KEY) {
+      const next = readCrowdPositionCache();
+      applyCrowdPositionToDom(next);
     } else if (event.key === PROJECTS_CACHE_KEY) {
       hydrateProjectsFromCache();
     }
@@ -1068,6 +1159,7 @@ declare global {
       applyProfilePicture: (dataUrl: string | null) => void;
       applyFavicon: (dataUrl: string | null, mimeType?: string) => void;
       applyFooterStandingImage: (dataUrl: string | null) => void;
+      applyCrowdPositionToDom: (cfg: CrowdPositionConfig | null) => void;
       syncFromFirestore: () => Promise<void>;
       writeCache: (assetId: SiteAssetId, value: CachedAsset | null) => void;
     };
@@ -1078,6 +1170,7 @@ window.__PORTFOLIO_ASSETS__ = {
   applyProfilePicture,
   applyFavicon,
   applyFooterStandingImage,
+  applyCrowdPositionToDom,
   syncFromFirestore,
   writeCache,
 };

@@ -38,6 +38,32 @@ import {
   type ProjectsIndexState,
   type RawProjectRecord,
 } from './projects-data';
+import {
+  CROWD_POSITION_BOUNDS,
+  DEFAULT_CROWD_POSITION,
+  applyCrowdPositionToDom,
+  crowdPositionsEqual,
+  isDefaultCrowdPosition,
+  normalizeCrowdPosition,
+  validateCrowdPosition,
+  writeCrowdPositionCache,
+  type CrowdPositionConfig,
+  type CrowdViewportSettings,
+} from './crowd-position';
+
+declare global {
+  interface Window {
+    __PORTFOLIO_CROWD_API__?: {
+      mountScene: (
+        scene: HTMLElement,
+        opts?: { manual?: boolean; settings?: CrowdViewportSettings }
+      ) => unknown;
+      updateScene: (scene: HTMLElement, settings: CrowdViewportSettings) => void;
+      refreshScene: (scene: HTMLElement) => void;
+      destroyScene: (scene: HTMLElement) => void;
+    };
+  }
+}
 
 const DEFAULT_PROFILE_SRC = '/bg.jpg';
 const DEFAULT_FOOTER_STANDING_SRC = '/footer/bengaluru/prashant-standing.webp';
@@ -129,6 +155,15 @@ interface AdminState {
   busy: Record<SiteAssetId, boolean>;
   confirmReset: Record<SiteAssetId, boolean>;
   notice: Record<SiteAssetId, { kind: 'ok' | 'err'; text: string } | null>;
+  // Footer crowd position state (separate Desktop & Mobile controls)
+  crowdSaved: CrowdPositionConfig;
+  crowdHasCustom: boolean;
+  crowdUpdatedLabel: string;
+  crowdDraft: CrowdPositionConfig;
+  crowdViewport: 'desktop' | 'mobile';
+  crowdBusy: boolean;
+  crowdConfirmReset: boolean;
+  crowdNotice: { kind: 'ok' | 'err'; text: string } | null;
   // Projects workspace state
   projectsLoading: boolean;
   projects: PortfolioProject[];
@@ -161,6 +196,14 @@ const state: AdminState = {
   busy: { profilePicture: false, favicon: false, footerStanding: false },
   confirmReset: { profilePicture: false, favicon: false, footerStanding: false },
   notice: { profilePicture: null, favicon: null, footerStanding: null },
+  crowdSaved: { ...DEFAULT_CROWD_POSITION },
+  crowdHasCustom: false,
+  crowdUpdatedLabel: '',
+  crowdDraft: { ...DEFAULT_CROWD_POSITION },
+  crowdViewport: 'desktop',
+  crowdBusy: false,
+  crowdConfirmReset: false,
+  crowdNotice: null,
   projectsLoading: false,
   projects: [],
   deletedDefaultIds: [],
@@ -796,8 +839,94 @@ async function loadSavedProjects(): Promise<void> {
   render();
 }
 
+async function fetchServerCrowdPosition(): Promise<CrowdPositionConfig | null> {
+  try {
+    const res = await fetch('/api/crowd-position', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { crowdPosition?: CrowdPositionConfig | null };
+    if (!data.crowdPosition || typeof data.crowdPosition !== 'object') return null;
+    return normalizeCrowdPosition(data.crowdPosition);
+  } catch {
+    return null;
+  }
+}
+
+async function loadSavedCrowdPosition(): Promise<void> {
+  const path = 'portfolioConfig/crowdPosition';
+  const [srvCfg, fsRecord] = await Promise.all([
+    fetchServerCrowdPosition(),
+    (async (): Promise<{ cfg: CrowdPositionConfig; label: string } | null> => {
+      try {
+        const snap = await getDoc(doc(db, 'portfolioConfig', 'crowdPosition'));
+        if (!snap.exists()) return null;
+        const data = snap.data();
+        const ts = data.updatedAt as Timestamp | null;
+        const updatedAtMs = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : 1;
+        return {
+          cfg: normalizeCrowdPosition({ ...data, updatedAtMs }),
+          label: formatTimestamp(ts),
+        };
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.GET, path);
+        } catch {
+          // Continue with server state if Firestore read failed
+        }
+        return null;
+      }
+    })(),
+  ]);
+
+  const fsTime = fsRecord?.cfg.updatedAtMs || 0;
+  const srvReset = srvCfg?.resetAtMs || 0;
+  const srvTime = srvCfg?.updatedAtMs || 0;
+
+  let chosen: CrowdPositionConfig | null = null;
+  let updatedLabel = '';
+
+  if (srvReset > 0 && srvReset >= fsTime && srvReset >= srvTime) {
+    chosen = null;
+  } else {
+    const validSrv = srvCfg && srvTime > 0 ? srvCfg : null;
+    const validFs = fsRecord && fsTime > 0 ? fsRecord : null;
+    if (validSrv && validFs) {
+      if (srvTime >= fsTime) {
+        chosen = validSrv;
+        updatedLabel = formatDateMs(srvTime);
+      } else {
+        chosen = validFs.cfg;
+        updatedLabel = validFs.label;
+      }
+    } else if (validSrv) {
+      chosen = validSrv;
+      updatedLabel = formatDateMs(srvTime);
+    } else if (validFs) {
+      chosen = validFs.cfg;
+      updatedLabel = validFs.label;
+    }
+  }
+
+  if (chosen && !isDefaultCrowdPosition(chosen)) {
+    state.crowdSaved = { ...chosen };
+    state.crowdDraft = { ...chosen };
+    state.crowdHasCustom = true;
+    state.crowdUpdatedLabel = updatedLabel || 'Saved';
+    writeCrowdPositionCache(chosen);
+    applyCrowdPositionToDom(chosen);
+  } else {
+    state.crowdSaved = { ...DEFAULT_CROWD_POSITION };
+    state.crowdDraft = { ...DEFAULT_CROWD_POSITION };
+    state.crowdHasCustom = false;
+    state.crowdUpdatedLabel = '';
+    writeCrowdPositionCache(null);
+    applyCrowdPositionToDom(null);
+  }
+
+  render();
+}
+
 async function loadAllAdminData(): Promise<void> {
-  await Promise.all([loadSavedAssets(), loadSavedProjects()]);
+  await Promise.all([loadSavedAssets(), loadSavedCrowdPosition(), loadSavedProjects()]);
 }
 
 function handlePasswordSessionExpired(): void {
@@ -929,6 +1058,9 @@ async function handleSignOut(): Promise<void> {
     state.staged = { profilePicture: null, favicon: null, footerStanding: null };
     state.confirmReset = { profilePicture: false, favicon: false, footerStanding: false };
     state.notice = { profilePicture: null, favicon: null, footerStanding: null };
+    state.crowdDraft = { ...state.crowdSaved };
+    state.crowdConfirmReset = false;
+    state.crowdNotice = null;
     state.projectDraft = null;
     state.projectNotice = null;
     state.confirmDeleteProjectId = null;
@@ -1147,6 +1279,210 @@ async function handleResetAsset(assetId: SiteAssetId): Promise<void> {
     }
   } finally {
     state.busy[assetId] = false;
+    render();
+  }
+}
+
+/* ============================================================================
+   Footer Crowd Position Handlers (Desktop & Mobile Independent Controls)
+   ============================================================================ */
+
+function getViewportSettings(
+  cfg: CrowdPositionConfig,
+  viewport: 'desktop' | 'mobile'
+): CrowdViewportSettings {
+  if (viewport === 'mobile') {
+    return {
+      backY: cfg.mobileBackY,
+      frontY: cfg.mobileFrontY,
+      scale: cfg.mobileScale,
+      portraitY: cfg.mobilePortraitY,
+    };
+  }
+  return {
+    backY: cfg.desktopBackY,
+    frontY: cfg.desktopFrontY,
+    scale: cfg.desktopScale,
+    portraitY: cfg.desktopPortraitY,
+  };
+}
+
+function formatOffsetVal(val: number): string {
+  return val > 0 ? `+${val}%` : `${val}%`;
+}
+
+function formatViewportSummary(cfg: CrowdPositionConfig, viewport: 'desktop' | 'mobile'): string {
+  const s = getViewportSettings(cfg, viewport);
+  return `Back ${formatOffsetVal(s.backY)} · Front ${formatOffsetVal(s.frontY)} · Size ${s.scale}% · Portrait ${formatOffsetVal(s.portraitY)}`;
+}
+
+async function handleSaveCrowdPosition(): Promise<void> {
+  if (state.crowdBusy) return;
+  const isGoogleMode = state.authMethod === 'google' && state.user;
+  const isPasswordMode = state.authMethod === 'password' && state.passwordAuthed;
+  if (!isGoogleMode && !isPasswordMode) return;
+
+  const normalized = normalizeCrowdPosition(state.crowdDraft);
+  const validationError = validateCrowdPosition(normalized);
+  if (validationError) {
+    state.crowdNotice = { kind: 'err', text: validationError };
+    render();
+    return;
+  }
+
+  state.crowdBusy = true;
+  state.crowdConfirmReset = false;
+  state.crowdNotice = null;
+  render();
+
+  const path = 'portfolioConfig/crowdPosition';
+  try {
+    if (isGoogleMode && state.user) {
+      await setDoc(doc(db, 'portfolioConfig', 'crowdPosition'), {
+        configType: 'crowdPosition',
+        desktopBackY: normalized.desktopBackY,
+        desktopFrontY: normalized.desktopFrontY,
+        desktopScale: normalized.desktopScale,
+        desktopPortraitY: normalized.desktopPortraitY,
+        mobileBackY: normalized.mobileBackY,
+        mobileFrontY: normalized.mobileFrontY,
+        mobileScale: normalized.mobileScale,
+        mobilePortraitY: normalized.mobilePortraitY,
+        updatedBy: state.user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const res = await fetch('/api/admin/crowd-position', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: getPasswordAuthHeaders(true),
+        body: JSON.stringify({
+          desktopBackY: normalized.desktopBackY,
+          desktopFrontY: normalized.desktopFrontY,
+          desktopScale: normalized.desktopScale,
+          desktopPortraitY: normalized.desktopPortraitY,
+          mobileBackY: normalized.mobileBackY,
+          mobileFrontY: normalized.mobileFrontY,
+          mobileScale: normalized.mobileScale,
+          mobilePortraitY: normalized.mobilePortraitY,
+        }),
+      });
+      if (res.status === 401) {
+        handlePasswordSessionExpired();
+        return;
+      }
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || 'Could not save crowd position.');
+      }
+    }
+
+    const nowMs = Date.now();
+    const savedCfg: CrowdPositionConfig = { ...normalized, updatedAtMs: nowMs };
+    state.crowdSaved = savedCfg;
+    state.crowdDraft = { ...savedCfg };
+    state.crowdHasCustom = !isDefaultCrowdPosition(savedCfg);
+    state.crowdUpdatedLabel = 'Just now';
+    writeCrowdPositionCache(state.crowdHasCustom ? savedCfg : null);
+    applyCrowdPositionToDom(state.crowdHasCustom ? savedCfg : null);
+    state.crowdNotice = {
+      kind: 'ok',
+      text: 'Desktop and mobile crowd positions saved and applied across the portfolio.',
+    };
+  } catch (error) {
+    if (isGoogleMode) {
+      try {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      } catch {
+        state.crowdNotice = {
+          kind: 'err',
+          text: 'Permission denied or network error while saving crowd position.',
+        };
+      }
+    } else {
+      state.crowdNotice = {
+        kind: 'err',
+        text: error instanceof Error ? error.message : 'Could not save crowd position.',
+      };
+    }
+  } finally {
+    state.crowdBusy = false;
+    render();
+  }
+}
+
+async function handleResetCrowdPosition(): Promise<void> {
+  if (state.crowdBusy) return;
+  if (!state.crowdConfirmReset) {
+    state.crowdConfirmReset = true;
+    state.crowdNotice = null;
+    render();
+    return;
+  }
+
+  const isGoogleMode = state.authMethod === 'google' && state.user;
+  const isPasswordMode = state.authMethod === 'password' && state.passwordAuthed;
+  if (!isGoogleMode && !isPasswordMode) return;
+
+  state.crowdBusy = true;
+  state.crowdConfirmReset = false;
+  state.crowdNotice = null;
+  render();
+
+  const path = 'portfolioConfig/crowdPosition';
+  try {
+    if (isGoogleMode) {
+      await deleteDoc(doc(db, 'portfolioConfig', 'crowdPosition')).catch(() => {});
+      if (state.passwordAuthed) {
+        await fetch('/api/admin/crowd-position', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: getPasswordAuthHeaders(),
+        }).catch(() => {});
+      }
+    } else {
+      const res = await fetch('/api/admin/crowd-position', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: getPasswordAuthHeaders(),
+      });
+      if (res.status === 401) {
+        handlePasswordSessionExpired();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Could not reset crowd position on server.');
+      }
+    }
+
+    state.crowdSaved = { ...DEFAULT_CROWD_POSITION };
+    state.crowdDraft = { ...DEFAULT_CROWD_POSITION };
+    state.crowdHasCustom = false;
+    state.crowdUpdatedLabel = '';
+    writeCrowdPositionCache(null);
+    applyCrowdPositionToDom(null);
+    state.crowdNotice = {
+      kind: 'ok',
+      text: 'Desktop and mobile crowd positions restored to default.',
+    };
+  } catch (error) {
+    if (isGoogleMode) {
+      try {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      } catch {
+        state.crowdNotice = {
+          kind: 'err',
+          text: 'Could not reset crowd position. Please try again.',
+        };
+      }
+    } else {
+      state.crowdNotice = {
+        kind: 'err',
+        text: error instanceof Error ? error.message : 'Could not reset crowd position.',
+      };
+    }
+  } finally {
+    state.crowdBusy = false;
     render();
   }
 }
@@ -1922,6 +2258,267 @@ function renderAssetCard(assetId: SiteAssetId): string {
   `;
 }
 
+function renderCrowdPositionCard(): string {
+  const vp = state.crowdViewport;
+  const isMobile = vp === 'mobile';
+  const active = getViewportSettings(state.crowdDraft, vp);
+  const dirty = !crowdPositionsEqual(state.crowdDraft, state.crowdSaved);
+  const busy = state.crowdBusy;
+  const notice = state.crowdNotice;
+
+  const standingSrc =
+    state.staged.footerStanding?.dataUrl ||
+    state.saved.footerStanding?.dataUrl ||
+    DEFAULT_FOOTER_STANDING_SRC;
+
+  const statusLabel = dirty
+    ? 'Preview — unsaved'
+    : state.crowdHasCustom
+      ? `Custom · ${state.crowdUpdatedLabel}`
+      : 'Default layout';
+
+  const prefix = isMobile ? 'mobile' : 'desktop';
+  const backField = isMobile ? 'mobileBackY' : 'desktopBackY';
+  const frontField = isMobile ? 'mobileFrontY' : 'desktopFrontY';
+  const scaleField = isMobile ? 'mobileScale' : 'desktopScale';
+  const portraitField = isMobile ? 'mobilePortraitY' : 'desktopPortraitY';
+
+  const vpIsDefault =
+    active.backY === 0 &&
+    active.frontY === 0 &&
+    active.scale === 100 &&
+    active.portraitY === 0;
+
+  return `
+    <section class="admin-card admin-card-wide" id="admin-crowd-position-card" aria-labelledby="heading-crowd-position">
+      <div class="admin-card-head">
+        <div>
+          <h2 id="heading-crowd-position">Footer Crowd Position</h2>
+          <p class="admin-card-sub">Adjust the moving cartoon crowd height, scale, and standing portrait position separately for desktop and mobile screens.</p>
+        </div>
+        <span id="crowd-status-tag" class="admin-state-tag ${dirty ? 'is-pending' : ''}">${escapeHtml(statusLabel)}</span>
+      </div>
+
+      <div class="admin-crowd-toolbar">
+        <div class="admin-device-switch" role="tablist" aria-label="Target viewport">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${!isMobile}"
+            class="admin-device-btn ${!isMobile ? 'is-active' : ''}"
+            data-crowd-viewport="desktop"
+            ${busy ? 'disabled' : ''}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+            <span>Desktop View</span>
+            <span class="admin-device-bp">&gt; 680px</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="${isMobile}"
+            class="admin-device-btn ${isMobile ? 'is-active' : ''}"
+            data-crowd-viewport="mobile"
+            ${busy ? 'disabled' : ''}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>
+            <span>Mobile View</span>
+            <span class="admin-device-bp">&le; 680px</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          id="crowd-reset-vp-btn"
+          class="admin-btn admin-btn-ghost admin-btn-sm"
+          data-crowd-action="reset-viewport"
+          ${busy || vpIsDefault ? 'disabled' : ''}
+        >
+          Reset ${isMobile ? 'Mobile' : 'Desktop'} Sliders
+        </button>
+      </div>
+
+      <div class="admin-crowd-preview-shell">
+        <div class="admin-crowd-preview-bar">
+          <span><strong>Live ${isMobile ? 'Mobile (360px)' : 'Desktop'} Preview</strong> &mdash; Drag any slider below to position the crowd in real time</span>
+          <span>50% Behind &middot; Portrait &middot; 50% In Front</span>
+        </div>
+        <div class="admin-crowd-preview-frame ${isMobile ? 'is-mobile' : ''}" id="admin-crowd-preview-frame">
+          <div
+            class="footer-crowd-scene admin-crowd-preview-scene"
+            id="admin-crowd-preview-scene"
+            data-crowd-manual="true"
+            role="img"
+            aria-label="Live preview of ${isMobile ? 'mobile' : 'desktop'} footer crowd layout"
+          >
+            <img
+              class="footer-crowd-portrait"
+              data-admin-preview="true"
+              src="${escapeHtml(standingSrc)}"
+              alt="Standing portrait preview"
+              decoding="async"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-crowd-sliders" data-active-prefix="${prefix}">
+        <div class="admin-slider-card">
+          <div class="admin-slider-head">
+            <label class="admin-slider-label" for="crowd-slider-backY">Back Crowd Height (Behind You)</label>
+            <span class="admin-slider-val" data-crowd-readout="${backField}">${formatOffsetVal(active.backY)}</span>
+          </div>
+          <p class="admin-slider-desc">Moves the 50% crowd lane walking behind your standing portrait up or down.</p>
+          <input
+            id="crowd-slider-backY"
+            class="admin-range-input"
+            type="range"
+            min="${CROWD_POSITION_BOUNDS.backY.min}"
+            max="${CROWD_POSITION_BOUNDS.backY.max}"
+            step="1"
+            value="${active.backY}"
+            data-crowd-field="${backField}"
+            ${busy ? 'disabled' : ''}
+          />
+          <div class="admin-slider-ticks">
+            <span>Lower (${CROWD_POSITION_BOUNDS.backY.min}%)</span>
+            <span>Default (0%)</span>
+            <span>Higher (+${CROWD_POSITION_BOUNDS.backY.max}%)</span>
+          </div>
+        </div>
+
+        <div class="admin-slider-card">
+          <div class="admin-slider-head">
+            <label class="admin-slider-label" for="crowd-slider-frontY">Front Crowd Height (In Front of You)</label>
+            <span class="admin-slider-val" data-crowd-readout="${frontField}">${formatOffsetVal(active.frontY)}</span>
+          </div>
+          <p class="admin-slider-desc">Moves the 50% foreground crowd lane passing in front of your portrait up or down.</p>
+          <input
+            id="crowd-slider-frontY"
+            class="admin-range-input"
+            type="range"
+            min="${CROWD_POSITION_BOUNDS.frontY.min}"
+            max="${CROWD_POSITION_BOUNDS.frontY.max}"
+            step="1"
+            value="${active.frontY}"
+            data-crowd-field="${frontField}"
+            ${busy ? 'disabled' : ''}
+          />
+          <div class="admin-slider-ticks">
+            <span>Lower (${CROWD_POSITION_BOUNDS.frontY.min}%)</span>
+            <span>Default (0%)</span>
+            <span>Higher (+${CROWD_POSITION_BOUNDS.frontY.max}%)</span>
+          </div>
+        </div>
+
+        <div class="admin-slider-card">
+          <div class="admin-slider-head">
+            <label class="admin-slider-label" for="crowd-slider-scale">Crowd Character Scale</label>
+            <span class="admin-slider-val" data-crowd-readout="${scaleField}">${active.scale}%</span>
+          </div>
+          <p class="admin-slider-desc">Fine-tunes the cartoon crowd character size for ${isMobile ? 'mobile' : 'desktop'} screens without altering your portrait.</p>
+          <input
+            id="crowd-slider-scale"
+            class="admin-range-input"
+            type="range"
+            min="${CROWD_POSITION_BOUNDS.scale.min}"
+            max="${CROWD_POSITION_BOUNDS.scale.max}"
+            step="1"
+            value="${active.scale}"
+            data-crowd-field="${scaleField}"
+            ${busy ? 'disabled' : ''}
+          />
+          <div class="admin-slider-ticks">
+            <span>Smaller (${CROWD_POSITION_BOUNDS.scale.min}%)</span>
+            <span>Default (100%)</span>
+            <span>Larger (${CROWD_POSITION_BOUNDS.scale.max}%)</span>
+          </div>
+        </div>
+
+        <div class="admin-slider-card">
+          <div class="admin-slider-head">
+            <label class="admin-slider-label" for="crowd-slider-portraitY">Standing Portrait Vertical Offset</label>
+            <span class="admin-slider-val" data-crowd-readout="${portraitField}">${formatOffsetVal(active.portraitY)}</span>
+          </div>
+          <p class="admin-slider-desc">Shifts your centered standing cutout up or down inside the ${isMobile ? 'mobile' : 'desktop'} footer stage.</p>
+          <input
+            id="crowd-slider-portraitY"
+            class="admin-range-input"
+            type="range"
+            min="${CROWD_POSITION_BOUNDS.portraitY.min}"
+            max="${CROWD_POSITION_BOUNDS.portraitY.max}"
+            step="1"
+            value="${active.portraitY}"
+            data-crowd-field="${portraitField}"
+            ${busy ? 'disabled' : ''}
+          />
+          <div class="admin-slider-ticks">
+            <span>Lower (${CROWD_POSITION_BOUNDS.portraitY.min}%)</span>
+            <span>Default (0%)</span>
+            <span>Higher (+${CROWD_POSITION_BOUNDS.portraitY.max}%)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-crowd-summary-strip">
+        <div class="admin-crowd-summary-pill ${!isMobile ? 'is-active' : ''}">
+          <strong>Desktop Settings (&gt; 680px)</strong>
+          <span id="crowd-summary-desktop">${escapeHtml(formatViewportSummary(state.crowdDraft, 'desktop'))}</span>
+        </div>
+        <div class="admin-crowd-summary-pill ${isMobile ? 'is-active' : ''}">
+          <strong>Mobile Settings (&le; 680px)</strong>
+          <span id="crowd-summary-mobile">${escapeHtml(formatViewportSummary(state.crowdDraft, 'mobile'))}</span>
+        </div>
+      </div>
+
+      ${
+        notice
+          ? `<p class="admin-notice ${notice.kind === 'err' ? 'is-error' : 'is-ok'}" role="status">${escapeHtml(notice.text)}</p>`
+          : ''
+      }
+
+      <div class="admin-card-actions">
+        <button
+          type="button"
+          id="crowd-save-btn"
+          class="admin-btn admin-btn-primary"
+          data-crowd-action="save"
+          ${busy || !dirty ? 'disabled' : ''}
+        >
+          ${busy ? 'Saving…' : 'Save Crowd Position'}
+        </button>
+        <button
+          type="button"
+          id="crowd-discard-btn"
+          class="admin-btn admin-btn-ghost"
+          data-crowd-action="discard"
+          ${busy || !dirty ? 'disabled' : ''}
+        >
+          Discard Changes
+        </button>
+        ${
+          state.crowdHasCustom
+            ? state.crowdConfirmReset
+              ? `
+                <button type="button" class="admin-btn admin-btn-danger" data-crowd-action="reset-all" ${busy ? 'disabled' : ''}>
+                  ${busy ? 'Resetting…' : 'Confirm Reset All to Default'}
+                </button>
+                <button type="button" class="admin-btn admin-btn-ghost" data-crowd-action="cancel-reset" ${busy ? 'disabled' : ''}>
+                  Cancel
+                </button>
+              `
+              : `
+                <button type="button" class="admin-btn admin-btn-ghost" data-crowd-action="reset-all" ${busy ? 'disabled' : ''}>
+                  Reset All to Default
+                </button>
+              `
+            : ''
+        }
+      </div>
+    </section>
+  `;
+}
+
 function renderProjectEditor(draft: ProjectDraft): string {
   const busy = state.projectBusy || state.projectUploadBusy !== null;
   const hasUploadedFile = draft.projectFileUrl.startsWith('data:');
@@ -2256,6 +2853,11 @@ function render(): void {
   const root = document.getElementById('admin-root');
   if (!root) return;
 
+  const existingPreviewScene = document.getElementById('admin-crowd-preview-scene');
+  if (existingPreviewScene && window.__PORTFOLIO_CROWD_API__) {
+    window.__PORTFOLIO_CROWD_API__.destroyScene(existingPreviewScene);
+  }
+
   const userBar = document.getElementById('admin-user-bar');
   if (userBar) {
     if (state.authStatus === 'authorized') {
@@ -2412,6 +3014,7 @@ function render(): void {
               ${renderAssetCard('profilePicture')}
               ${renderAssetCard('favicon')}
               ${renderAssetCard('footerStanding')}
+              ${renderCrowdPositionCard()}
             </div>`
         : renderProjectsWorkspace()
     }
@@ -2472,6 +3075,135 @@ function bindWorkspaceEvents(root: HTMLElement): void {
         void handleResetAsset(assetId);
       } else if (action === 'cancel-reset') {
         state.confirmReset[assetId] = false;
+        render();
+      }
+    });
+  });
+
+  // Footer Crowd Position live preview & interactive controls
+  const previewScene = root.querySelector<HTMLElement>('#admin-crowd-preview-scene');
+  if (previewScene) {
+    const mountPreview = () => {
+      if (!previewScene.isConnected) return;
+      if (window.__PORTFOLIO_CROWD_API__) {
+        window.__PORTFOLIO_CROWD_API__.mountScene(previewScene, {
+          manual: true,
+          settings: getViewportSettings(state.crowdDraft, state.crowdViewport),
+        });
+      }
+    };
+    if (window.__PORTFOLIO_CROWD_API__) {
+      mountPreview();
+    } else {
+      window.addEventListener('load', mountPreview, { once: true });
+    }
+  }
+
+  const syncCrowdControlsUiInPlace = () => {
+    const vp = state.crowdViewport;
+    const active = getViewportSettings(state.crowdDraft, vp);
+    const dirty = !crowdPositionsEqual(state.crowdDraft, state.crowdSaved);
+
+    if (previewScene && window.__PORTFOLIO_CROWD_API__) {
+      window.__PORTFOLIO_CROWD_API__.updateScene(previewScene, active);
+    }
+
+    const statusTag = root.querySelector<HTMLElement>('#crowd-status-tag');
+    if (statusTag) {
+      statusTag.textContent = dirty
+        ? 'Preview — unsaved'
+        : state.crowdHasCustom
+          ? `Custom · ${state.crowdUpdatedLabel}`
+          : 'Default layout';
+      statusTag.classList.toggle('is-pending', dirty);
+    }
+
+    const saveBtn = root.querySelector<HTMLButtonElement>('#crowd-save-btn');
+    const discardBtn = root.querySelector<HTMLButtonElement>('#crowd-discard-btn');
+    const resetVpBtn = root.querySelector<HTMLButtonElement>('#crowd-reset-vp-btn');
+    if (saveBtn) saveBtn.disabled = state.crowdBusy || !dirty;
+    if (discardBtn) discardBtn.disabled = state.crowdBusy || !dirty;
+    if (resetVpBtn) {
+      const vpIsDefault =
+        active.backY === 0 &&
+        active.frontY === 0 &&
+        active.scale === 100 &&
+        active.portraitY === 0;
+      resetVpBtn.disabled = state.crowdBusy || vpIsDefault;
+    }
+
+    const desktopSum = root.querySelector<HTMLElement>('#crowd-summary-desktop');
+    const mobileSum = root.querySelector<HTMLElement>('#crowd-summary-mobile');
+    if (desktopSum) desktopSum.textContent = formatViewportSummary(state.crowdDraft, 'desktop');
+    if (mobileSum) mobileSum.textContent = formatViewportSummary(state.crowdDraft, 'mobile');
+  };
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-crowd-viewport]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextVp = btn.dataset.crowdViewport as 'desktop' | 'mobile';
+      if (nextVp && nextVp !== state.crowdViewport) {
+        state.crowdViewport = nextVp;
+        state.crowdConfirmReset = false;
+        render();
+      }
+    });
+  });
+
+  type CrowdFieldKey =
+    | 'desktopBackY'
+    | 'desktopFrontY'
+    | 'desktopScale'
+    | 'desktopPortraitY'
+    | 'mobileBackY'
+    | 'mobileFrontY'
+    | 'mobileScale'
+    | 'mobilePortraitY';
+
+  root.querySelectorAll<HTMLInputElement>('input[data-crowd-field]').forEach((slider) => {
+    slider.addEventListener('input', () => {
+      const field = slider.dataset.crowdField as CrowdFieldKey;
+      const val = Math.round(Number(slider.value));
+      if (!Number.isFinite(val)) return;
+      state.crowdDraft[field] = val;
+      state.crowdNotice = null;
+      const readout = root.querySelector<HTMLElement>(`[data-crowd-readout="${field}"]`);
+      if (readout) {
+        const isScale = field === 'desktopScale' || field === 'mobileScale';
+        readout.textContent = isScale ? `${val}%` : formatOffsetVal(val);
+      }
+      syncCrowdControlsUiInPlace();
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-crowd-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.dataset.crowdAction;
+      if (action === 'save') {
+        void handleSaveCrowdPosition();
+      } else if (action === 'discard') {
+        state.crowdDraft = { ...state.crowdSaved };
+        state.crowdNotice = null;
+        state.crowdConfirmReset = false;
+        render();
+      } else if (action === 'reset-viewport') {
+        if (state.crowdViewport === 'mobile') {
+          state.crowdDraft.mobileBackY = DEFAULT_CROWD_POSITION.mobileBackY;
+          state.crowdDraft.mobileFrontY = DEFAULT_CROWD_POSITION.mobileFrontY;
+          state.crowdDraft.mobileScale = DEFAULT_CROWD_POSITION.mobileScale;
+          state.crowdDraft.mobilePortraitY = DEFAULT_CROWD_POSITION.mobilePortraitY;
+        } else {
+          state.crowdDraft.desktopBackY = DEFAULT_CROWD_POSITION.desktopBackY;
+          state.crowdDraft.desktopFrontY = DEFAULT_CROWD_POSITION.desktopFrontY;
+          state.crowdDraft.desktopScale = DEFAULT_CROWD_POSITION.desktopScale;
+          state.crowdDraft.desktopPortraitY = DEFAULT_CROWD_POSITION.desktopPortraitY;
+        }
+        state.crowdNotice = null;
+        state.crowdConfirmReset = false;
+        render();
+      } else if (action === 'reset-all') {
+        void handleResetCrowdPosition();
+      } else if (action === 'cancel-reset') {
+        state.crowdConfirmReset = false;
         render();
       }
     });
