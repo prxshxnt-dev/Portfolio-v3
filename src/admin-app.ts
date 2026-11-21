@@ -665,9 +665,7 @@ async function fetchServerProjects(): Promise<ServerProjectsResponse> {
   }
 }
 
-async function loadSavedAssets(): Promise<void> {
-  state.assetsLoading = true;
-  render();
+async function loadSavedAssetsData(): Promise<void> {
   const slots: SiteAssetId[] = ['profilePicture', 'favicon', 'footerStanding'];
   const serverAssets = await fetchServerAssets();
 
@@ -764,9 +762,6 @@ async function loadSavedAssets(): Promise<void> {
       );
     })
   );
-
-  state.assetsLoading = false;
-  render();
 }
 
 async function loadSavedProjects(): Promise<void> {
@@ -921,12 +916,21 @@ async function loadSavedCrowdPosition(): Promise<void> {
     writeCrowdPositionCache(null);
     applyCrowdPositionToDom(null);
   }
+}
 
+async function loadIdentityData(): Promise<void> {
+  state.assetsLoading = true;
   render();
+  try {
+    await Promise.all([loadSavedAssetsData(), loadSavedCrowdPosition()]);
+  } finally {
+    state.assetsLoading = false;
+    render();
+  }
 }
 
 async function loadAllAdminData(): Promise<void> {
-  await Promise.all([loadSavedAssets(), loadSavedCrowdPosition(), loadSavedProjects()]);
+  await Promise.all([loadIdentityData(), loadSavedProjects()]);
 }
 
 function handlePasswordSessionExpired(): void {
@@ -3349,20 +3353,40 @@ function bootAdmin(): void {
     }
   });
 
-  onAuthStateChanged(auth, async (user) => {
-    state.user = user;
-    state.firebaseReady = true;
-    state.authError = null;
-    await pwCheckPromise;
-
-    const wasAuthorized = state.authStatus === 'authorized';
-    recomputeAuthState();
-    render();
-
-    if (!wasAuthorized && state.authStatus === 'authorized') {
-      await loadAllAdminData();
+  // Safety timeout: never trap the admin panel on "Verifying session..." if Firebase Auth stalls
+  const authReadyFallback = window.setTimeout(() => {
+    if (!state.firebaseReady) {
+      state.firebaseReady = true;
+      recomputeAuthState();
+      render();
     }
-  });
+  }, 2500);
+
+  onAuthStateChanged(
+    auth,
+    async (user) => {
+      window.clearTimeout(authReadyFallback);
+      state.user = user;
+      state.firebaseReady = true;
+      state.authError = null;
+      await pwCheckPromise;
+
+      const wasAuthorized = state.authStatus === 'authorized';
+      recomputeAuthState();
+      render();
+
+      if (!wasAuthorized && state.authStatus === 'authorized') {
+        await loadAllAdminData();
+      }
+    },
+    async () => {
+      window.clearTimeout(authReadyFallback);
+      state.firebaseReady = true;
+      await pwCheckPromise;
+      recomputeAuthState();
+      render();
+    }
+  );
 }
 
 if (document.readyState === 'loading') {

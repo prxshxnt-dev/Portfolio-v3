@@ -5,7 +5,7 @@
   "description": "Developer portfolio website for Prashant Kumar",
   "main": "server.js",
   "scripts": {
-    "dev": "node server.js",
+    "dev": "node scripts/build-client.mjs && node server.js",
     "start": "node server.js",
     "build": "node scripts/build-client.mjs && node --check server.js && node --check animations.js",
     "lint": "npx eslint firestore.rules && node --check server.js && node --check animations.js"

@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const esbuild = require('esbuild');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -7,10 +8,64 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const ROOT_DIR = __dirname;
+const PUBLIC_GEN_DIR = path.join(ROOT_DIR, 'public-gen');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const ASSETS_STORE_PATH = path.join(DATA_DIR, 'site-assets.json');
 const PROJECTS_STORE_PATH = path.join(DATA_DIR, 'projects.json');
 const CROWD_POSITION_STORE_PATH = path.join(DATA_DIR, 'crowd-position.json');
+
+function getLatestMtimeMs(filePaths) {
+  let latest = 0;
+  for (const fp of filePaths) {
+    try {
+      const stat = fs.statSync(fp);
+      if (stat.mtimeMs > latest) latest = stat.mtimeMs;
+    } catch {
+      // Ignore missing optional source
+    }
+  }
+  return latest;
+}
+
+function ensureClientBundles(force = false) {
+  const adminOut = path.join(PUBLIC_GEN_DIR, 'admin-app.js');
+  const assetsOut = path.join(PUBLIC_GEN_DIR, 'site-assets.js');
+
+  let needsBuild = force || !fs.existsSync(adminOut) || !fs.existsSync(assetsOut);
+  if (!needsBuild) {
+    try {
+      const outMtime = Math.min(fs.statSync(adminOut).mtimeMs, fs.statSync(assetsOut).mtimeMs);
+      const srcDir = path.join(ROOT_DIR, 'src');
+      const srcFiles = fs.existsSync(srcDir)
+        ? fs.readdirSync(srcDir).map((f) => path.join(srcDir, f))
+        : [];
+      srcFiles.push(path.join(ROOT_DIR, 'firebase-applet-config.json'));
+      if (getLatestMtimeMs(srcFiles) > outMtime) {
+        needsBuild = true;
+      }
+    } catch {
+      needsBuild = true;
+    }
+  }
+
+  if (!needsBuild) return;
+
+  fs.mkdirSync(PUBLIC_GEN_DIR, { recursive: true });
+  esbuild.buildSync({
+    entryPoints: [
+      path.join(ROOT_DIR, 'src/site-assets.ts'),
+      path.join(ROOT_DIR, 'src/admin-app.ts'),
+    ],
+    outdir: PUBLIC_GEN_DIR,
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: ['es2020'],
+    sourcemap: false,
+    logLevel: 'silent',
+  });
+  console.log('Client bundles built to public-gen/.');
+}
 
 // Admin password authentication config (never exposed to frontend)
 const ADMIN_PASSWORD_VALUE = process.env.ADMIN_PASSWORD || 'meinkxun5022';
@@ -849,12 +904,20 @@ app.get('/_next/image', (req, res, next) => {
   return next();
 });
 
-// Serve compiled client bundles for global site assets and /admin
+// Serve compiled client bundles for global site assets and /admin (auto-build if missing)
+app.use('/public-gen', (req, res, next) => {
+  try {
+    ensureClientBundles();
+  } catch (err) {
+    console.error('Failed to build client bundles:', err);
+  }
+  next();
+});
 app.use(
   '/public-gen',
-  express.static(path.join(ROOT_DIR, 'public-gen'), {
+  express.static(PUBLIC_GEN_DIR, {
     setHeaders: (res) => {
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Cache-Control', 'no-store');
     },
   })
 );
@@ -862,6 +925,7 @@ app.use(
 // Protected /admin panel shell (authentication enforced via Firebase Auth + Firestore rules + server password session)
 app.get(['/admin', '/admin/'], (req, res) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(ROOT_DIR, 'admin.html'));
 });
 
@@ -877,6 +941,12 @@ app.use(
 app.get('/', (req, res) => {
   res.sendFile(path.join(ROOT_DIR, 'index.html'));
 });
+
+try {
+  ensureClientBundles();
+} catch (err) {
+  console.error('Initial client bundle build failed:', err);
+}
 
 app.listen(PORT, HOST, () => {
   console.log(`Portfolio server listening on http://${HOST}:${PORT}`);
