@@ -34,7 +34,17 @@ export const CACHE_KEYS: Record<SiteAssetId, string> = {
   profilePicture: 'portfolio-asset-profilePicture',
   favicon: 'portfolio-asset-favicon',
   footerStanding: 'portfolio-asset-footerStanding',
+  landingImage1: 'portfolio-asset-landingImage1',
+  landingImage2: 'portfolio-asset-landingImage2',
+  landingImage3: 'portfolio-asset-landingImage3',
 };
+
+export type LandingImageSlotId = 'landingImage1' | 'landingImage2' | 'landingImage3';
+export const LANDING_IMAGE_SLOTS: readonly LandingImageSlotId[] = [
+  'landingImage1',
+  'landingImage2',
+  'landingImage3',
+];
 
 export const PROJECTS_CACHE_KEY = 'portfolio-projects-v1';
 
@@ -87,19 +97,153 @@ export function writeCache(assetId: SiteAssetId, value: CachedAsset | null): voi
   }
 }
 
-export function applyProfilePicture(dataUrl: string | null): void {
-  const safeSrc =
-    dataUrl && isValidAssetDataUrl('profilePicture', dataUrl)
-      ? dataUrl
-      : DEFAULT_PROFILE_SRC;
+let currentProfileSrc = DEFAULT_PROFILE_SRC;
+const currentLandingSlots: Record<LandingImageSlotId, string | null> = {
+  landingImage1: null,
+  landingImage2: null,
+  landingImage3: null,
+};
 
-  const images = document.querySelectorAll<HTMLImageElement>(PROFILE_IMG_SELECTOR);
-  images.forEach((img) => {
-    if (img.getAttribute('src') !== safeSrc) {
-      img.removeAttribute('srcset');
-      img.src = safeSrc;
+function setImgSrcSafe(img: HTMLImageElement | null, src: string): void {
+  if (!img) return;
+  if (img.getAttribute('src') !== src) {
+    img.removeAttribute('srcset');
+    img.src = src;
+  }
+}
+
+function ensureScrollIndicator(container: HTMLElement, activeDotIndex: number): void {
+  let ind = container.querySelector<HTMLElement>(':scope > .landing-scroll-indicator');
+  if (!ind) {
+    ind = document.createElement('span');
+    ind.className = 'landing-scroll-indicator';
+    ind.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 3; i += 1) {
+      const dot = document.createElement('span');
+      dot.className = 'landing-scroll-dot';
+      ind.appendChild(dot);
     }
+    container.appendChild(ind);
+  }
+  const dots = ind.querySelectorAll('.landing-scroll-dot');
+  dots.forEach((dot, idx) => {
+    dot.classList.toggle('is-active', idx === activeDotIndex);
   });
+}
+
+function removeScrollIndicator(container: HTMLElement | null): void {
+  container?.querySelector(':scope > .landing-scroll-indicator')?.remove();
+}
+
+function ensureOverlayLayer(
+  face: HTMLElement,
+  className: string,
+  frameNum: string,
+  src: string
+): void {
+  let layer = face.querySelector<HTMLImageElement>(`img.${className}`);
+  if (!layer) {
+    layer = document.createElement('img');
+    layer.className = `landing-scroll-layer ${className}`;
+    layer.alt = '';
+    layer.decoding = 'async';
+    layer.dataset.scrollFrame = frameNum;
+    face.appendChild(layer);
+  }
+  setImgSrcSafe(layer, src);
+}
+
+export function syncLandingPortraitStage(): void {
+  const hasCustomLanding = Boolean(
+    currentLandingSlots.landingImage1 ||
+      currentLandingSlots.landingImage2 ||
+      currentLandingSlots.landingImage3
+  );
+
+  const img1 = currentLandingSlots.landingImage1 || currentProfileSrc;
+  const img2 =
+    currentLandingSlots.landingImage2 || currentLandingSlots.landingImage1 || currentProfileSrc;
+  const img3 =
+    currentLandingSlots.landingImage3 ||
+    currentLandingSlots.landingImage2 ||
+    currentLandingSlots.landingImage1 ||
+    currentProfileSrc;
+
+  const aboutSection = document.querySelector<HTMLElement>('#about.about-section');
+  if (aboutSection) {
+    aboutSection.dataset.landingScrollActive = hasCustomLanding ? 'true' : 'false';
+  }
+
+  const heroLink = document.querySelector<HTMLElement>('.hero-portrait-link');
+  const heroImg = heroLink?.querySelector<HTMLImageElement>('img:not(.landing-scroll-layer)') || null;
+  setImgSrcSafe(heroImg, img1);
+
+  const bioImg = document.querySelector<HTMLImageElement>(
+    '.bio-portrait img:not(.landing-scroll-layer)'
+  );
+  setImgSrcSafe(bioImg, img3);
+
+  const frontFace = document.querySelector<HTMLElement>('.portrait-face-front');
+  const backFace = document.querySelector<HTMLElement>('.portrait-face-back');
+
+  if (frontFace) {
+    const frontPrimary = frontFace.querySelector<HTMLImageElement>('img:not(.landing-scroll-layer)');
+    setImgSrcSafe(frontPrimary, img1);
+    if (hasCustomLanding) {
+      ensureOverlayLayer(frontFace, 'landing-scroll-layer-mid', '2', img2);
+      ensureScrollIndicator(frontFace, 0);
+    } else {
+      frontFace.querySelectorAll('img.landing-scroll-layer').forEach((el) => el.remove());
+      removeScrollIndicator(frontFace);
+    }
+  }
+
+  if (backFace) {
+    const backPrimary = backFace.querySelector<HTMLImageElement>('img:not(.landing-scroll-layer)');
+    setImgSrcSafe(backPrimary, hasCustomLanding ? img2 : currentProfileSrc);
+    if (hasCustomLanding) {
+      ensureOverlayLayer(backFace, 'landing-scroll-layer-end', '3', img3);
+      ensureScrollIndicator(backFace, 2);
+    } else {
+      backFace.querySelectorAll('img.landing-scroll-layer').forEach((el) => el.remove());
+      removeScrollIndicator(backFace);
+    }
+  }
+
+  if (heroLink) {
+    if (hasCustomLanding) {
+      ensureScrollIndicator(heroLink, 0);
+    } else {
+      removeScrollIndicator(heroLink);
+    }
+  }
+
+  // Fallback for any other pages matching PROFILE_IMG_SELECTOR without #about stage
+  if (!aboutSection) {
+    const images = document.querySelectorAll<HTMLImageElement>(PROFILE_IMG_SELECTOR);
+    images.forEach((img) => setImgSrcSafe(img, currentProfileSrc));
+  }
+
+  window.__PORTFOLIO_LANDING_IMAGES__ = {
+    active: hasCustomLanding,
+    images: [img1, img2, img3],
+  };
+  window.dispatchEvent(new Event('portfolio:landing-images-changed'));
+}
+
+export function applyProfilePicture(dataUrl: string | null): void {
+  currentProfileSrc =
+    dataUrl && isValidAssetDataUrl('profilePicture', dataUrl) ? dataUrl : DEFAULT_PROFILE_SRC;
+  syncLandingPortraitStage();
+}
+
+export function applyLandingScrollImage(
+  assetId: LandingImageSlotId,
+  dataUrl: string | null
+): void {
+  currentLandingSlots[assetId] =
+    dataUrl && isValidAssetDataUrl(assetId, dataUrl) ? dataUrl : null;
+  syncLandingPortraitStage();
 }
 
 export function applyFooterStandingImage(dataUrl: string | null): void {
@@ -162,6 +306,9 @@ interface ServerAssetsResponse {
   profilePicture?: ServerAssetSlot | null;
   favicon?: ServerAssetSlot | null;
   footerStanding?: ServerAssetSlot | null;
+  landingImage1?: ServerAssetSlot | null;
+  landingImage2?: ServerAssetSlot | null;
+  landingImage3?: ServerAssetSlot | null;
 }
 
 async function fetchServerAssets(): Promise<ServerAssetsResponse> {
@@ -1047,11 +1194,22 @@ export async function syncCrowdPosition(): Promise<void> {
 }
 
 export async function syncFromFirestore(): Promise<void> {
-  const [serverAssets, fsProfile, fsFavicon, fsFooterStanding] = await Promise.all([
+  const [
+    serverAssets,
+    fsProfile,
+    fsFavicon,
+    fsFooterStanding,
+    fsLanding1,
+    fsLanding2,
+    fsLanding3,
+  ] = await Promise.all([
     fetchServerAssets(),
     fetchFirestoreSlot('profilePicture'),
     fetchFirestoreSlot('favicon'),
     fetchFirestoreSlot('footerStanding'),
+    fetchFirestoreSlot('landingImage1'),
+    fetchFirestoreSlot('landingImage2'),
+    fetchFirestoreSlot('landingImage3'),
   ]);
 
   const resolvedProfile = resolveAssetSlot(
@@ -1060,7 +1218,22 @@ export async function syncFromFirestore(): Promise<void> {
     serverAssets.profilePicture
   );
   writeCache('profilePicture', resolvedProfile);
-  applyProfilePicture(resolvedProfile ? resolvedProfile.dataUrl : null);
+  currentProfileSrc =
+    resolvedProfile && isValidAssetDataUrl('profilePicture', resolvedProfile.dataUrl)
+      ? resolvedProfile.dataUrl
+      : DEFAULT_PROFILE_SRC;
+
+  const landingPairs: Array<[LandingImageSlotId, ServerAssetSlot | null]> = [
+    ['landingImage1', fsLanding1],
+    ['landingImage2', fsLanding2],
+    ['landingImage3', fsLanding3],
+  ];
+  for (const [slotId, fsSlot] of landingPairs) {
+    const resolved = resolveAssetSlot(slotId, fsSlot, serverAssets[slotId]);
+    writeCache(slotId, resolved);
+    currentLandingSlots[slotId] = resolved ? resolved.dataUrl : null;
+  }
+  syncLandingPortraitStage();
 
   const resolvedFavicon = resolveAssetSlot('favicon', fsFavicon, serverAssets.favicon);
   writeCache('favicon', resolvedFavicon);
@@ -1105,7 +1278,19 @@ function hydrateProjectsFromCache(): void {
 function hydrateFromCache(): void {
   const cachedProfile = readCache('profilePicture');
   if (cachedProfile) {
-    applyProfilePicture(cachedProfile.dataUrl);
+    currentProfileSrc = cachedProfile.dataUrl;
+  }
+
+  let hasCachedLanding = false;
+  for (const slotId of LANDING_IMAGE_SLOTS) {
+    const cached = readCache(slotId);
+    if (cached) {
+      currentLandingSlots[slotId] = cached.dataUrl;
+      hasCachedLanding = true;
+    }
+  }
+  if (cachedProfile || hasCachedLanding) {
+    syncLandingPortraitStage();
   }
 
   const cachedFavicon = readCache('favicon');
@@ -1137,6 +1322,16 @@ function bootSiteAssets(): void {
     if (event.key === CACHE_KEYS.profilePicture) {
       const next = readCache('profilePicture');
       applyProfilePicture(next ? next.dataUrl : null);
+    } else if (
+      event.key === CACHE_KEYS.landingImage1 ||
+      event.key === CACHE_KEYS.landingImage2 ||
+      event.key === CACHE_KEYS.landingImage3
+    ) {
+      const slotId = LANDING_IMAGE_SLOTS.find((id) => CACHE_KEYS[id] === event.key);
+      if (slotId) {
+        const next = readCache(slotId);
+        applyLandingScrollImage(slotId, next ? next.dataUrl : null);
+      }
     } else if (event.key === CACHE_KEYS.favicon) {
       const next = readCache('favicon');
       applyFavicon(next ? next.dataUrl : null, next?.mimeType);
@@ -1155,8 +1350,13 @@ function bootSiteAssets(): void {
 declare global {
   interface Window {
     __PORTFOLIO_REFRESH_PROJECTS__?: () => void;
+    __PORTFOLIO_LANDING_IMAGES__?: {
+      active: boolean;
+      images: [string, string, string];
+    };
     __PORTFOLIO_ASSETS__?: {
       applyProfilePicture: (dataUrl: string | null) => void;
+      applyLandingScrollImage: (assetId: LandingImageSlotId, dataUrl: string | null) => void;
       applyFavicon: (dataUrl: string | null, mimeType?: string) => void;
       applyFooterStandingImage: (dataUrl: string | null) => void;
       applyCrowdPositionToDom: (cfg: CrowdPositionConfig | null) => void;
@@ -1168,6 +1368,7 @@ declare global {
 
 window.__PORTFOLIO_ASSETS__ = {
   applyProfilePicture,
+  applyLandingScrollImage,
   applyFavicon,
   applyFooterStandingImage,
   applyCrowdPositionToDom,

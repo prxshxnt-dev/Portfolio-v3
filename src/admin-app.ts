@@ -77,10 +77,36 @@ const DEFAULT_FAVICON_SVG =
       '</svg>'
   );
 
+type LandingSlotId = 'landingImage1' | 'landingImage2' | 'landingImage3';
+const LANDING_SLOT_IDS: readonly LandingSlotId[] = [
+  'landingImage1',
+  'landingImage2',
+  'landingImage3',
+];
+const ALL_ASSET_SLOTS: readonly SiteAssetId[] = [
+  'profilePicture',
+  'favicon',
+  'footerStanding',
+  'landingImage1',
+  'landingImage2',
+  'landingImage3',
+];
+
+function isLandingSlotId(assetId: SiteAssetId): assetId is LandingSlotId {
+  return (
+    assetId === 'landingImage1' ||
+    assetId === 'landingImage2' ||
+    assetId === 'landingImage3'
+  );
+}
+
 const CACHE_KEYS: Record<SiteAssetId, string> = {
   profilePicture: 'portfolio-asset-profilePicture',
   favicon: 'portfolio-asset-favicon',
   footerStanding: 'portfolio-asset-footerStanding',
+  landingImage1: 'portfolio-asset-landingImage1',
+  landingImage2: 'portfolio-asset-landingImage2',
+  landingImage3: 'portfolio-asset-landingImage3',
 };
 const PROJECTS_CACHE_KEY = 'portfolio-projects-v1';
 
@@ -155,6 +181,7 @@ interface AdminState {
   busy: Record<SiteAssetId, boolean>;
   confirmReset: Record<SiteAssetId, boolean>;
   notice: Record<SiteAssetId, { kind: 'ok' | 'err'; text: string } | null>;
+  landingPreviewProgress: number;
   // Footer crowd position state (separate Desktop & Mobile controls)
   crowdSaved: CrowdPositionConfig;
   crowdHasCustom: boolean;
@@ -191,11 +218,47 @@ const state: AdminState = {
   authBusy: false,
   passwordBusy: false,
   assetsLoading: false,
-  saved: { profilePicture: null, favicon: null, footerStanding: null },
-  staged: { profilePicture: null, favicon: null, footerStanding: null },
-  busy: { profilePicture: false, favicon: false, footerStanding: false },
-  confirmReset: { profilePicture: false, favicon: false, footerStanding: false },
-  notice: { profilePicture: null, favicon: null, footerStanding: null },
+  saved: {
+    profilePicture: null,
+    favicon: null,
+    footerStanding: null,
+    landingImage1: null,
+    landingImage2: null,
+    landingImage3: null,
+  },
+  staged: {
+    profilePicture: null,
+    favicon: null,
+    footerStanding: null,
+    landingImage1: null,
+    landingImage2: null,
+    landingImage3: null,
+  },
+  busy: {
+    profilePicture: false,
+    favicon: false,
+    footerStanding: false,
+    landingImage1: false,
+    landingImage2: false,
+    landingImage3: false,
+  },
+  confirmReset: {
+    profilePicture: false,
+    favicon: false,
+    footerStanding: false,
+    landingImage1: false,
+    landingImage2: false,
+    landingImage3: false,
+  },
+  notice: {
+    profilePicture: null,
+    favicon: null,
+    footerStanding: null,
+    landingImage1: null,
+    landingImage2: null,
+    landingImage3: null,
+  },
+  landingPreviewProgress: 0,
   crowdSaved: { ...DEFAULT_CROWD_POSITION },
   crowdHasCustom: false,
   crowdUpdatedLabel: '',
@@ -283,6 +346,8 @@ function syncCacheAndLiveDom(
       bridge.applyFavicon(value ? value.dataUrl : null, value?.mimeType);
     } else if (assetId === 'footerStanding') {
       bridge.applyFooterStandingImage(value ? value.dataUrl : null);
+    } else if (isLandingSlotId(assetId)) {
+      bridge.applyLandingScrollImage(assetId, value ? value.dataUrl : null);
     } else {
       bridge.applyProfilePicture(value ? value.dataUrl : null);
     }
@@ -641,17 +706,28 @@ async function processProjectFileUpload(
 }
 
 async function fetchServerAssets(): Promise<Record<SiteAssetId, ServerAssetSlot | null>> {
+  const empty: Record<SiteAssetId, ServerAssetSlot | null> = {
+    profilePicture: null,
+    favicon: null,
+    footerStanding: null,
+    landingImage1: null,
+    landingImage2: null,
+    landingImage3: null,
+  };
   try {
     const res = await fetch('/api/site-assets', { cache: 'no-store' });
-    if (!res.ok) return { profilePicture: null, favicon: null, footerStanding: null };
+    if (!res.ok) return empty;
     const data = (await res.json()) as Partial<Record<SiteAssetId, ServerAssetSlot | null>>;
     return {
       profilePicture: data.profilePicture || null,
       favicon: data.favicon || null,
       footerStanding: data.footerStanding || null,
+      landingImage1: data.landingImage1 || null,
+      landingImage2: data.landingImage2 || null,
+      landingImage3: data.landingImage3 || null,
     };
   } catch {
-    return { profilePicture: null, favicon: null, footerStanding: null };
+    return empty;
   }
 }
 
@@ -666,7 +742,7 @@ async function fetchServerProjects(): Promise<ServerProjectsResponse> {
 }
 
 async function loadSavedAssetsData(): Promise<void> {
-  const slots: SiteAssetId[] = ['profilePicture', 'favicon', 'footerStanding'];
+  const slots: readonly SiteAssetId[] = ALL_ASSET_SLOTS;
   const serverAssets = await fetchServerAssets();
 
   await Promise.all(
@@ -1059,9 +1135,30 @@ async function handleSignOut(): Promise<void> {
       await signOut(auth);
     }
 
-    state.staged = { profilePicture: null, favicon: null, footerStanding: null };
-    state.confirmReset = { profilePicture: false, favicon: false, footerStanding: false };
-    state.notice = { profilePicture: null, favicon: null, footerStanding: null };
+    state.staged = {
+      profilePicture: null,
+      favicon: null,
+      footerStanding: null,
+      landingImage1: null,
+      landingImage2: null,
+      landingImage3: null,
+    };
+    state.confirmReset = {
+      profilePicture: false,
+      favicon: false,
+      footerStanding: false,
+      landingImage1: false,
+      landingImage2: false,
+      landingImage3: false,
+    };
+    state.notice = {
+      profilePicture: null,
+      favicon: null,
+      footerStanding: null,
+      landingImage1: null,
+      landingImage2: null,
+      landingImage3: null,
+    };
     state.crowdDraft = { ...state.crowdSaved };
     state.crowdConfirmReset = false;
     state.crowdNotice = null;
@@ -1091,12 +1188,15 @@ async function handleFileSelected(assetId: SiteAssetId, file: File | null): Prom
 
   try {
     const processed =
-      assetId === 'profilePicture'
+      assetId === 'profilePicture' || isLandingSlotId(assetId)
         ? await processProfileImage(file)
         : assetId === 'footerStanding'
           ? await processFooterStandingImage(file)
           : await processFaviconImage(file);
     state.staged[assetId] = processed;
+    if (assetId === 'landingImage1') state.landingPreviewProgress = 0;
+    else if (assetId === 'landingImage2') state.landingPreviewProgress = 50;
+    else if (assetId === 'landingImage3') state.landingPreviewProgress = 100;
   } catch (error) {
     state.staged[assetId] = null;
     state.notice[assetId] = {
@@ -1187,7 +1287,13 @@ async function handleSaveAsset(assetId: SiteAssetId): Promise<void> {
           ? 'Profile picture saved and updated across the portfolio.'
           : assetId === 'footerStanding'
             ? 'Footer standing image saved and updated across the footer scene.'
-            : 'Site favicon saved and updated across all pages.',
+            : assetId === 'landingImage1'
+              ? 'Landing Image 1 (Hero Start) saved and live on the landing page.'
+              : assetId === 'landingImage2'
+                ? 'Landing Image 2 (Mid Scroll) saved and live on the landing page.'
+                : assetId === 'landingImage3'
+                  ? 'Landing Image 3 (Bio End) saved and live on the landing page.'
+                  : 'Site favicon saved and updated across all pages.',
     };
   } catch (error) {
     if (isGoogleMode) {
@@ -1263,7 +1369,13 @@ async function handleResetAsset(assetId: SiteAssetId): Promise<void> {
           ? 'Profile picture restored to default.'
           : assetId === 'footerStanding'
             ? 'Footer standing image restored to default.'
-            : 'Site favicon restored to default.',
+            : assetId === 'landingImage1'
+              ? 'Landing Image 1 cleared.'
+              : assetId === 'landingImage2'
+                ? 'Landing Image 2 cleared.'
+                : assetId === 'landingImage3'
+                  ? 'Landing Image 3 cleared.'
+                  : 'Site favicon restored to default.',
     };
   } catch (error) {
     if (isGoogleMode) {
@@ -2262,6 +2374,253 @@ function renderAssetCard(assetId: SiteAssetId): string {
   `;
 }
 
+function getResolvedLandingPreviewImages(): [string, string, string] {
+  const base =
+    state.staged.profilePicture?.dataUrl ||
+    state.saved.profilePicture?.dataUrl ||
+    DEFAULT_PROFILE_SRC;
+  const s1 = state.staged.landingImage1?.dataUrl || state.saved.landingImage1?.dataUrl || null;
+  const s2 = state.staged.landingImage2?.dataUrl || state.saved.landingImage2?.dataUrl || null;
+  const s3 = state.staged.landingImage3?.dataUrl || state.saved.landingImage3?.dataUrl || null;
+  const img1 = s1 || base;
+  const img2 = s2 || s1 || base;
+  const img3 = s3 || s2 || s1 || base;
+  return [img1, img2, img3];
+}
+
+function computeLandingPreviewBlends(pct: number): {
+  midOpacity: number;
+  endOpacity: number;
+  activeIdx: number;
+  phaseLabel: string;
+} {
+  const t = Math.max(0, Math.min(1, pct / 100));
+  const smoothstep = (e0: number, e1: number, x: number): number => {
+    const u = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return u * u * (3 - 2 * u);
+  };
+  const midOpacity = smoothstep(0.14, 0.38, t);
+  const endOpacity = smoothstep(0.62, 0.86, t);
+  const activeIdx = t < 0.28 ? 0 : t < 0.74 ? 1 : 2;
+  const phaseLabel =
+    activeIdx === 0
+      ? 'Image 1 · Hero Start'
+      : activeIdx === 1
+        ? 'Image 2 · Mid Scroll'
+        : 'Image 3 · Bio Settled';
+  return { midOpacity, endOpacity, activeIdx, phaseLabel };
+}
+
+async function handleSaveAllStagedLandingImages(): Promise<void> {
+  for (const slotId of LANDING_SLOT_IDS) {
+    if (state.staged[slotId] && !state.busy[slotId]) {
+      await handleSaveAsset(slotId);
+    }
+  }
+}
+
+function renderLandingScrollImagesCard(): string {
+  const slotMeta: Array<{
+    id: LandingSlotId;
+    num: string;
+    title: string;
+    hint: string;
+  }> = [
+    {
+      id: 'landingImage1',
+      num: 'Frame 01',
+      title: 'Top / Hero Start',
+      hint: 'Shown at 0% scroll when landing page opens',
+    },
+    {
+      id: 'landingImage2',
+      num: 'Frame 02',
+      title: 'Mid Scroll',
+      hint: 'Crossfades in smoothly during mid-scroll',
+    },
+    {
+      id: 'landingImage3',
+      num: 'Frame 03',
+      title: 'Lower Scroll / Bio',
+      hint: 'Settles cleanly in the biography portrait',
+    },
+  ];
+
+  const [img1, img2, img3] = getResolvedLandingPreviewImages();
+  const stagedSlots = LANDING_SLOT_IDS.filter((id) => Boolean(state.staged[id]));
+  const savedCount = LANDING_SLOT_IDS.filter((id) => Boolean(state.saved[id])).length;
+  const anyBusy = LANDING_SLOT_IDS.some((id) => state.busy[id]);
+  const pct = state.landingPreviewProgress;
+  const blends = computeLandingPreviewBlends(pct);
+
+  const badgeLabel =
+    stagedSlots.length > 0
+      ? `${stagedSlots.length} unsaved preview${stagedSlots.length > 1 ? 's' : ''}`
+      : savedCount > 0
+        ? `${savedCount} / 3 custom active`
+        : 'Using default photo';
+
+  const slotsHtml = slotMeta
+    .map((meta, idx) => {
+      const saved = state.saved[meta.id];
+      const staged = state.staged[meta.id];
+      const busy = state.busy[meta.id];
+      const confirmingReset = state.confirmReset[meta.id];
+      const notice = state.notice[meta.id];
+      const previewSrc = idx === 0 ? img1 : idx === 1 ? img2 : img3;
+
+      const slotTag = staged ? 'Unsaved' : saved ? 'Custom' : 'Fallback';
+      const slotInfo = staged
+        ? `Ready: <strong>${escapeHtml(staged.fileName)}</strong> (${formatBytes(staged.byteSize)})`
+        : saved
+          ? `Saved: <strong>${escapeHtml(saved.fileName)}</strong> (${formatBytes(saved.byteSize)})`
+          : meta.hint;
+
+      return `
+        <div class="admin-landing-slot" data-asset-card="${meta.id}">
+          <div class="admin-landing-slot-head">
+            <div>
+              <span class="admin-landing-slot-num">${meta.num}</span>
+              <h3 class="admin-landing-slot-title">${meta.title}</h3>
+            </div>
+            <span class="admin-state-tag ${staged ? 'is-pending' : ''}">${slotTag}</span>
+          </div>
+
+          <div class="admin-landing-slot-thumb">
+            <img src="${previewSrc}" alt="${escapeHtml(meta.title)} preview" />
+          </div>
+
+          <p class="admin-meta-line">${slotInfo}</p>
+
+          <label class="admin-dropzone admin-dropzone-compact ${busy ? 'is-busy' : ''}" data-dropzone="${meta.id}" for="file-${meta.id}">
+            <input
+              id="file-${meta.id}"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              data-file-input="${meta.id}"
+              ${busy ? 'disabled' : ''}
+            />
+            <span class="admin-dropzone-icon" aria-hidden="true">
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+            </span>
+            <span class="admin-dropzone-copy">
+              <strong>${staged || saved ? 'Replace image' : `Upload Image ${idx + 1}`}</strong>
+              <span>PNG, JPG, or WebP</span>
+            </span>
+          </label>
+
+          ${
+            notice
+              ? `<p class="admin-notice ${notice.kind === 'err' ? 'is-error' : 'is-ok'}" role="status">${escapeHtml(notice.text)}</p>`
+              : ''
+          }
+
+          <div class="admin-landing-slot-actions">
+            ${
+              staged
+                ? `
+                  <button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="save" data-asset="${meta.id}" ${busy ? 'disabled' : ''}>
+                    ${busy ? 'Saving…' : 'Save'}
+                  </button>
+                  <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="discard" data-asset="${meta.id}" ${busy ? 'disabled' : ''}>
+                    Discard
+                  </button>
+                `
+                : ''
+            }
+            ${
+              saved && !staged
+                ? confirmingReset
+                  ? `
+                    <button type="button" class="admin-btn admin-btn-danger admin-btn-sm" data-action="reset" data-asset="${meta.id}" ${busy ? 'disabled' : ''}>
+                      ${busy ? 'Clearing…' : 'Confirm Clear'}
+                    </button>
+                    <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="cancel-reset" data-asset="${meta.id}" ${busy ? 'disabled' : ''}>
+                      Cancel
+                    </button>
+                  `
+                  : `
+                    <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="reset" data-asset="${meta.id}" ${busy ? 'disabled' : ''}>
+                      Clear Slot
+                    </button>
+                  `
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <section class="admin-card admin-card-wide" id="admin-landing-scroll-card" aria-labelledby="heading-landing-scroll">
+      <div class="admin-card-head">
+        <div>
+          <h2 id="heading-landing-scroll">Landing Page Scroll Images (3 Frames)</h2>
+          <p class="admin-card-sub">Add 3 photos for the landing page that smoothly transition from Image 1 &rarr; Image 2 &rarr; Image 3 as visitors scroll down.</p>
+        </div>
+        <span class="admin-state-tag ${stagedSlots.length > 0 ? 'is-pending' : ''}">${escapeHtml(badgeLabel)}</span>
+      </div>
+
+      <div class="admin-landing-preview-panel">
+        <div class="admin-landing-stage" id="admin-landing-preview-stage" aria-label="Interactive scroll transition preview">
+          <img src="${img1}" alt="Landing scroll frame 1" style="z-index:1" />
+          <img src="${img2}" alt="Landing scroll frame 2" id="admin-landing-layer-2" style="z-index:2;opacity:${blends.midOpacity.toFixed(4)}" />
+          <img src="${img3}" alt="Landing scroll frame 3" id="admin-landing-layer-3" style="z-index:3;opacity:${blends.endOpacity.toFixed(4)}" />
+          <span class="admin-landing-stage-dots" aria-hidden="true">
+            <span class="admin-landing-stage-dot ${blends.activeIdx === 0 ? 'is-active' : ''}" data-preview-dot="0"></span>
+            <span class="admin-landing-stage-dot ${blends.activeIdx === 1 ? 'is-active' : ''}" data-preview-dot="1"></span>
+            <span class="admin-landing-stage-dot ${blends.activeIdx === 2 ? 'is-active' : ''}" data-preview-dot="2"></span>
+          </span>
+        </div>
+
+        <div class="admin-landing-scrub-controls">
+          <div class="admin-landing-scrub-head">
+            <label class="admin-landing-scrub-title" for="admin-landing-scroll-scrub">Live Scroll Transition Preview</label>
+            <span class="admin-slider-val" id="admin-landing-scrub-readout">${pct}% &middot; ${escapeHtml(blends.phaseLabel)}</span>
+          </div>
+          <p class="admin-slider-desc">Drag the slider to test how your 3 uploaded images crossfade as visitors scroll down the landing page.</p>
+          <input
+            id="admin-landing-scroll-scrub"
+            class="admin-range-input"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value="${pct}"
+          />
+          <div class="admin-slider-ticks">
+            <span>0% (Image 1)</span>
+            <span>50% (Image 2)</span>
+            <span>100% (Image 3)</span>
+          </div>
+          <div class="admin-landing-scrub-stops">
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-landing-jump="0">Preview Frame 1</button>
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-landing-jump="50">Preview Frame 2</button>
+            <button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-landing-jump="100">Preview Frame 3</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-landing-slots-grid">
+        ${slotsHtml}
+      </div>
+
+      ${
+        stagedSlots.length > 1
+          ? `
+            <div class="admin-card-actions">
+              <button type="button" class="admin-btn admin-btn-primary" id="admin-save-all-landing-btn" ${anyBusy ? 'disabled' : ''}>
+                ${anyBusy ? 'Saving…' : `Save All ${stagedSlots.length} Staged Images`}
+              </button>
+            </div>
+          `
+          : ''
+      }
+    </section>
+  `;
+}
+
 function renderCrowdPositionCard(): string {
   const vp = state.crowdViewport;
   const isMobile = vp === 'mobile';
@@ -3015,6 +3374,7 @@ function render(): void {
         ? state.assetsLoading
           ? '<p class="admin-loading-line">Loading saved assets…</p>'
           : `<div class="admin-grid">
+              ${renderLandingScrollImagesCard()}
               ${renderAssetCard('profilePicture')}
               ${renderAssetCard('favicon')}
               ${renderAssetCard('footerStanding')}
@@ -3083,6 +3443,43 @@ function bindWorkspaceEvents(root: HTMLElement): void {
       }
     });
   });
+
+  // Landing Page 3-Image Scroll live scrub preview & bulk save
+  const landingScrub = root.querySelector<HTMLInputElement>('#admin-landing-scroll-scrub');
+  const syncLandingPreviewInPlace = (nextPct: number) => {
+    state.landingPreviewProgress = Math.max(0, Math.min(100, Math.round(nextPct)));
+    const blends = computeLandingPreviewBlends(state.landingPreviewProgress);
+    const layer2 = root.querySelector<HTMLImageElement>('#admin-landing-layer-2');
+    const layer3 = root.querySelector<HTMLImageElement>('#admin-landing-layer-3');
+    const readout = root.querySelector<HTMLElement>('#admin-landing-scrub-readout');
+    if (layer2) layer2.style.opacity = blends.midOpacity.toFixed(4);
+    if (layer3) layer3.style.opacity = blends.endOpacity.toFixed(4);
+    if (readout) {
+      readout.textContent = `${state.landingPreviewProgress}% · ${blends.phaseLabel}`;
+    }
+    root.querySelectorAll<HTMLElement>('[data-preview-dot]').forEach((dot) => {
+      const idx = Number(dot.dataset.previewDot);
+      dot.classList.toggle('is-active', idx === blends.activeIdx);
+    });
+  };
+
+  landingScrub?.addEventListener('input', () => {
+    syncLandingPreviewInPlace(Number(landingScrub.value));
+  });
+
+  root.querySelectorAll<HTMLButtonElement>('button[data-landing-jump]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetPct = Number(btn.dataset.landingJump || 0);
+      if (landingScrub) landingScrub.value = String(targetPct);
+      syncLandingPreviewInPlace(targetPct);
+    });
+  });
+
+  root
+    .querySelector<HTMLButtonElement>('#admin-save-all-landing-btn')
+    ?.addEventListener('click', () => {
+      void handleSaveAllStagedLandingImages();
+    });
 
   // Footer Crowd Position live preview & interactive controls
   const previewScene = root.querySelector<HTMLElement>('#admin-crowd-preview-scene');

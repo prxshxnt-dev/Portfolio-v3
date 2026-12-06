@@ -104,6 +104,21 @@ const SERVER_ASSET_RULES = {
     allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp']),
     dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
   },
+  landingImage1: {
+    maxDataLen: 520000,
+    allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp']),
+    dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+  },
+  landingImage2: {
+    maxDataLen: 520000,
+    allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp']),
+    dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+  },
+  landingImage3: {
+    maxDataLen: 520000,
+    allowedMimes: new Set(['image/png', 'image/jpeg', 'image/webp']),
+    dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+  },
 };
 
 const PROJECT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -511,6 +526,9 @@ app.get('/api/site-assets', (req, res) => {
     profilePicture: store.profilePicture || null,
     favicon: store.favicon || null,
     footerStanding: store.footerStanding || null,
+    landingImage1: store.landingImage1 || null,
+    landingImage2: store.landingImage2 || null,
+    landingImage3: store.landingImage3 || null,
   });
 });
 
@@ -877,7 +895,10 @@ function renderPreviewSvg(spec) {
 // Serve clean fallback SVG for missing Next.js /_next/image routes or missing /assets/previews/* or /freelance/*.svg
 app.get('/assets/previews/:name', (req, res, next) => {
   const key = req.params.name;
-  const spec = PREVIEW_SVGS[key];
+  const localPath = path.join(ROOT_DIR, 'assets', 'previews', key);
+  if (fs.existsSync(localPath)) return next();
+  const normalizedKey = key.endsWith('.svg') ? key.replace(/\.svg$/, '.png') : key;
+  const spec = PREVIEW_SVGS[key] || PREVIEW_SVGS[normalizedKey];
   if (!spec) return next();
   res.type('image/svg+xml').send(renderPreviewSvg(spec));
 });
@@ -927,6 +948,14 @@ app.get(['/admin', '/admin/'], (req, res) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(ROOT_DIR, 'admin.html'));
+});
+
+app.get(['/freelance', '/freelance/'], (req, res) => {
+  res.sendFile(path.join(ROOT_DIR, 'freelance.html'));
+});
+
+app.get(['/world', '/world/'], (req, res) => {
+  res.sendFile(path.join(ROOT_DIR, 'world.html'));
 });
 
 // Serve static site assets and clean HTML routes (/freelance, /world, etc.)

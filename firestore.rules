@@ -16,7 +16,14 @@ service cloud.firestore {
     }
 
     function isValidAssetId(assetId) {
-      return assetId in ['profilePicture', 'favicon', 'footerStanding'];
+      return assetId in [
+        'profilePicture',
+        'favicon',
+        'footerStanding',
+        'landingImage1',
+        'landingImage2',
+        'landingImage3'
+      ];
     }
 
     function isValidConfigId(configId) {
@@ -288,7 +295,7 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
-    // Site assets: profilePicture, favicon, and footerStanding (no PII; public single-doc get, authorized admin writes)
+    // Site assets: profilePicture, favicon, footerStanding, and landingImage1..3 (no PII; public single-doc get, authorized admin writes)
     match /siteAssets/{assetId} {
       allow get: if isValidAssetId(assetId);
       allow list: if false;

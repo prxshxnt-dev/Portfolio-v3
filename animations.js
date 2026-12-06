@@ -17,6 +17,21 @@
     return typeof window.gsap !== 'undefined';
   }
 
+  function onMQChange(mq, fn) {
+    if (!mq || typeof fn !== 'function') return;
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', fn);
+    } else if (typeof mq.addListener === 'function') {
+      mq.addListener(fn);
+    }
+  }
+
+  function normalizeRoutePath(pathname) {
+    var p = (pathname || '/').replace(/\/index\.html$/i, '/').replace(/\.html$/i, '');
+    if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
+    return p || '/';
+  }
+
   /* --------------------------------------------------------------------------
      1. Smooth Section Anchor Navigation (dispatches hero-return for #about)
      -------------------------------------------------------------------------- */
@@ -27,8 +42,8 @@
     } catch (e) {
       return false;
     }
-    var curPath = window.location.pathname.replace(/\/index\.html$/, '/') || '/';
-    var targetPath = url.pathname.replace(/\/index\.html$/, '/') || '/';
+    var curPath = normalizeRoutePath(window.location.pathname);
+    var targetPath = normalizeRoutePath(url.pathname);
     if (url.origin !== window.location.origin || targetPath !== curPath || url.search !== window.location.search || !url.hash) {
       return false;
     }
@@ -652,6 +667,39 @@
     var rafId = 0, current = 0, target = 0, startY = 0, travel = 1;
     var scaleX0 = 0.5, scaleY0 = 0.5, dy0 = 0, dx0 = 0, r0 = 9, r1 = 16, lastTs = 0;
 
+    function smoothstep(edge0, edge1, x) {
+      var t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    }
+
+    function updateLandingScrollFrames() {
+      var active = about.dataset.landingScrollActive === 'true';
+      if (!active) return;
+
+      var midBlend = smoothstep(0.14, 0.38, current);
+      var endBlend = smoothstep(0.62, 0.86, current);
+
+      var midLayer = card.querySelector('.portrait-face-front .landing-scroll-layer-mid');
+      if (midLayer) {
+        midLayer.style.opacity = midBlend.toFixed(4);
+        midLayer.style.transform = 'scale(' + (1.03 - 0.03 * midBlend).toFixed(4) + ')';
+      }
+
+      var endLayer = card.querySelector('.portrait-face-back .landing-scroll-layer-end');
+      if (endLayer) {
+        endLayer.style.opacity = endBlend.toFixed(4);
+        endLayer.style.transform = 'scale(' + (1.03 - 0.03 * endBlend).toFixed(4) + ')';
+      }
+
+      var activeIdx = current < 0.28 ? 0 : current < 0.74 ? 1 : 2;
+      card.querySelectorAll('.landing-scroll-indicator').forEach(function (ind) {
+        var dots = ind.querySelectorAll('.landing-scroll-dot');
+        dots.forEach(function (dot, idx) {
+          dot.classList.toggle('is-active', idx === activeIdx);
+        });
+      });
+    }
+
     function render() {
       var sx = scaleX0 + (1 - scaleX0) * current;
       var sy = scaleY0 + (1 - scaleY0) * current;
@@ -662,6 +710,7 @@
       card.style.borderRadius = (r0 + (r1 - r0) * current) + 'px';
       card.style.willChange = current > 0 && current < 1 ? 'transform' : 'auto';
       about.classList.toggle('portrait-motion-active', target > 0 || current > 0);
+      updateLandingScrollFrames();
     }
 
     function step(ts) {
@@ -740,7 +789,15 @@
     });
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('pageshow', measure);
-    noReduceMQ.addEventListener('change', measure);
+    window.addEventListener('load', measure);
+    window.addEventListener('portfolio:landing-images-changed', updateLandingScrollFrames);
+    onMQChange(noReduceMQ, measure);
+
+    about.querySelectorAll('.hero-portrait-link img, .bio-portrait img').forEach(function (img) {
+      if (!img.complete) {
+        img.addEventListener('load', measure, { once: true });
+      }
+    });
 
     measure();
     if (document.fonts && document.fonts.ready) {
@@ -1192,15 +1249,34 @@
       });
     });
 
-    reduceMQ.addEventListener('change', setup);
+    onMQChange(reduceMQ, setup);
     setup();
+
+    function revealVisibleTargets() {
+      if (reduceMQ.matches) return;
+      targets.forEach(function (el) {
+        if (done.has(el)) return;
+        var rect = el.getBoundingClientRect();
+        if (rect.top < window.innerHeight + 48 && rect.bottom > -48) {
+          done.add(el);
+          if (io) io.unobserve(el);
+          el.style.removeProperty('opacity');
+          el.dataset.textReveal = 'done';
+        }
+      });
+    }
+
+    window.addEventListener('load', revealVisibleTargets);
+    window.addEventListener('pageshow', revealVisibleTargets);
 
     // Mount ScrollCraft flow runtime if present
     if (window.ScrollCraft && typeof window.ScrollCraft.mount === 'function') {
       var sc = window.ScrollCraft.mount(root);
       var ro = new ResizeObserver(function () { sc.layout(); });
       root.querySelectorAll('.measure-content').forEach(function (el) { ro.observe(el); });
-      reduceMQ.addEventListener('change', function () { sc.layout(); });
+      onMQChange(reduceMQ, function () { sc.layout(); });
+      window.addEventListener('load', function () { sc.layout(); });
+      window.addEventListener('pageshow', function () { sc.layout(); });
     }
   }
 
@@ -1439,6 +1515,7 @@
     ).observe(roadmap);
 
     updateRoad();
+    window.addEventListener('load', updateRoad);
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(updateRoad);
     }
@@ -1963,11 +2040,11 @@
     if (!scene || !cardEls.length) return;
 
     var cards = [
-      { id: 'dealership', title: 'Car dealership', description: 'Put your inventory in the spotlight.', src: '/freelance/dealership.svg' },
-      { id: 'gym', title: 'Gym & fitness', description: 'Turn first visits into new members.', src: '/freelance/gym.svg' },
-      { id: 'clothing', title: 'Clothing & ecommerce', description: 'A storefront with your own sense of style.', src: '/freelance/clothing.svg' },
-      { id: 'restaurant', title: 'Restaurant', description: 'A website with the flavour of your kitchen.', src: '/freelance/restaurant.svg' },
-      { id: 'cafe', title: 'Cafe', description: 'A little taste of your favourite corner.', src: '/freelance/cafe.svg' },
+      { id: 'dealership', title: 'Car dealership', description: 'Put your inventory in the spotlight.', src: '/assets/demos/dealership.svg' },
+      { id: 'gym', title: 'Gym & fitness', description: 'Turn first visits into new members.', src: '/assets/demos/gym.svg' },
+      { id: 'clothing', title: 'Clothing & ecommerce', description: 'A storefront with your own sense of style.', src: '/assets/demos/clothing.svg' },
+      { id: 'restaurant', title: 'Restaurant', description: 'A website with the flavour of your kitchen.', src: '/assets/demos/restaurant.svg' },
+      { id: 'cafe', title: 'Cafe', description: 'A little taste of your favourite corner.', src: '/assets/demos/cafe.svg' },
     ];
     var h = cards.length;
     var m = cardEls.length;
@@ -2150,26 +2227,53 @@
   }
 
   /* --------------------------------------------------------------------------
-     Bootstrap on DOMContentLoaded
+     Bootstrap on DOMContentLoaded (isolated per module so one failure never
+     blocks scroll, portrait, reveal, or footer animations)
      -------------------------------------------------------------------------- */
-  function boot() {
-    if (hasGsap() && typeof window.ScrollTrigger !== 'undefined') {
-      window.gsap.registerPlugin(window.ScrollTrigger);
+  function safeInit(name, fn) {
+    try {
+      fn();
+    } catch (err) {
+      if (typeof console !== 'undefined' && console.error) {
+        console.error('[portfolio] ' + name + ' failed:', err);
+      }
     }
-    initSectionNavigation();
-    initHeroTitleIntro();
-    initGlyphBackground();
-    initTerminalText();
-    initPortraitJourney();
-    initWordmarkSpin();
-    initThemeToggle();
-    initNavDialog();
-    initSectionReveals();
-    initProjects();
-    initExperienceRoad();
-    initContact();
-    initFooterCrowd();
-    initDemoDeck();
+  }
+
+  function refreshScrollTriggerSafe() {
+    try {
+      if (hasGsap() && window.ScrollTrigger && typeof window.ScrollTrigger.refresh === 'function') {
+        window.ScrollTrigger.refresh();
+      }
+    } catch (e) {}
+  }
+
+  function boot() {
+    try {
+      if (hasGsap() && typeof window.ScrollTrigger !== 'undefined') {
+        window.gsap.registerPlugin(window.ScrollTrigger);
+      }
+    } catch (e) {}
+
+    safeInit('initSectionNavigation', initSectionNavigation);
+    safeInit('initHeroTitleIntro', initHeroTitleIntro);
+    safeInit('initGlyphBackground', initGlyphBackground);
+    safeInit('initTerminalText', initTerminalText);
+    safeInit('initPortraitJourney', initPortraitJourney);
+    safeInit('initWordmarkSpin', initWordmarkSpin);
+    safeInit('initThemeToggle', initThemeToggle);
+    safeInit('initNavDialog', initNavDialog);
+    safeInit('initSectionReveals', initSectionReveals);
+    safeInit('initProjects', initProjects);
+    safeInit('initExperienceRoad', initExperienceRoad);
+    safeInit('initContact', initContact);
+    safeInit('initFooterCrowd', initFooterCrowd);
+    safeInit('initDemoDeck', initDemoDeck);
+
+    window.addEventListener('load', refreshScrollTriggerSafe);
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(refreshScrollTriggerSafe);
+    }
   }
 
   if (document.readyState === 'loading') {

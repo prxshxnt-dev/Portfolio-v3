@@ -24,7 +24,13 @@ export const ADMIN_EMAILS: readonly string[] = [
   'prashant260208@gmail.com',
 ];
 
-export type SiteAssetId = 'profilePicture' | 'favicon' | 'footerStanding';
+export type SiteAssetId =
+  | 'profilePicture'
+  | 'favicon'
+  | 'footerStanding'
+  | 'landingImage1'
+  | 'landingImage2'
+  | 'landingImage3';
 
 export enum OperationType {
   CREATE = 'create',
@@ -100,6 +106,21 @@ export const ASSET_CONSTRAINTS: Record<
       /^data:image\/(png|jpeg|webp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/,
   },
   footerStanding: {
+    maxDataLen: 520000,
+    allowedMimes: ['image/png', 'image/jpeg', 'image/webp'] as const,
+    dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+  },
+  landingImage1: {
+    maxDataLen: 520000,
+    allowedMimes: ['image/png', 'image/jpeg', 'image/webp'] as const,
+    dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+  },
+  landingImage2: {
+    maxDataLen: 520000,
+    allowedMimes: ['image/png', 'image/jpeg', 'image/webp'] as const,
+    dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,
+  },
+  landingImage3: {
     maxDataLen: 520000,
     allowedMimes: ['image/png', 'image/jpeg', 'image/webp'] as const,
     dataUrlPattern: /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/,

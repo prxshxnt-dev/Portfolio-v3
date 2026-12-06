@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#f7f4f0" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#171716" media="(prefers-color-scheme: dark)" />
   <title>Admin — Prashant Kumar</title>
+  <link rel="icon" href="/icon.svg" sizes="any" type="image/svg+xml" />
   <link rel="preload" href="/_next/static/immutable/media/237858b39a32779d-s.p.1ii7211jqpzi_.woff2" as="font" crossorigin="" type="font/woff2" />
   <link rel="stylesheet" href="/_next/static/immutable/chunks/3wzhiz_0_ab23.css" />
   <link rel="stylesheet" href="/footer-crowd.css" />
@@ -1181,13 +1182,186 @@
       cursor: not-allowed;
     }
 
+    /* ---- Landing Page 3-Image Scroll Manager ---- */
+    .admin-landing-preview-panel {
+      display: grid;
+      grid-template-columns: 164px minmax(0, 1fr);
+      gap: 20px;
+      align-items: center;
+      padding: 18px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--sc-canvas);
+    }
+
+    .admin-landing-stage {
+      position: relative;
+      width: 164px;
+      aspect-ratio: 20 / 23;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      background: var(--surface-strong);
+      flex-shrink: 0;
+    }
+
+    .admin-landing-stage img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .admin-landing-stage-dots {
+      position: absolute;
+      left: 50%;
+      bottom: 10px;
+      transform: translateX(-50%);
+      z-index: 4;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 7px;
+      border-radius: 999px;
+      background: rgba(16, 16, 16, 0.5);
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+
+    .admin-landing-stage-dot {
+      width: 10px;
+      height: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.35);
+      transition: width 0.18s ease, background-color 0.18s ease;
+    }
+
+    .admin-landing-stage-dot.is-active {
+      width: 20px;
+      background: #ffffff;
+    }
+
+    .admin-landing-scrub-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .admin-landing-scrub-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .admin-landing-scrub-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--sc-ink);
+    }
+
+    .admin-landing-scrub-stops {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .admin-landing-slots-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .admin-landing-slot {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--sc-canvas);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .admin-landing-slot-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .admin-landing-slot-num {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--sc-ink-soft);
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    .admin-landing-slot-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+
+    .admin-landing-slot-thumb {
+      width: 100%;
+      aspect-ratio: 20 / 23;
+      max-height: 220px;
+      border-radius: 9px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      background: var(--surface-strong);
+    }
+
+    .admin-landing-slot-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .admin-dropzone-compact {
+      padding: 12px 13px;
+      gap: 10px;
+    }
+
+    .admin-dropzone-compact .admin-dropzone-icon {
+      width: 34px;
+      height: 34px;
+    }
+
+    .admin-landing-slot-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: auto;
+    }
+
     @media (max-width: 860px) {
       .admin-grid,
       .admin-form-grid,
       .admin-media-grid,
       .admin-crowd-sliders,
-      .admin-crowd-summary-strip {
+      .admin-crowd-summary-strip,
+      .admin-landing-slots-grid {
         grid-template-columns: 1fr;
+      }
+
+      .admin-landing-preview-panel {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+
+      .admin-landing-scrub-controls {
+        width: 100%;
       }
 
       .admin-project-row {
