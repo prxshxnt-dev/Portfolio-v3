@@ -1,10 +1,11 @@
 import {
   ASSET_CONSTRAINTS,
-  auth,
+  browserPopupRedirectResolver,
   db,
   deleteDoc,
   doc,
   FILE_NAME_MAX_LENGTH,
+  getAdminAuth,
   getDoc,
   GoogleAuthProvider,
   handleFirestoreError,
@@ -1051,7 +1052,7 @@ async function handleSignIn(): Promise<void> {
   try {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    await signInWithPopup(auth, provider);
+    await signInWithPopup(getAdminAuth(), provider, browserPopupRedirectResolver);
   } catch (error) {
     const code = (error as { code?: string })?.code || '';
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
@@ -1131,8 +1132,9 @@ async function handleSignOut(): Promise<void> {
     state.passwordAuthed = false;
     state.passwordToken = null;
 
-    if (auth.currentUser) {
-      await signOut(auth);
+    const adminAuth = getAdminAuth();
+    if (adminAuth.currentUser) {
+      await signOut(adminAuth);
     }
 
     state.staged = {
@@ -3738,17 +3740,19 @@ async function restorePasswordSession(): Promise<void> {
 
 function bootAdmin(): void {
   initThemeToggle();
-  void testConnection();
+  void testConnection().catch(() => {});
   render();
 
-  const pwCheckPromise = restorePasswordSession().then(async () => {
-    const wasAuthorized = state.authStatus === 'authorized';
-    recomputeAuthState();
-    render();
-    if (!wasAuthorized && state.authStatus === 'authorized') {
-      await loadAllAdminData();
-    }
-  });
+  const pwCheckPromise = restorePasswordSession()
+    .then(async () => {
+      const wasAuthorized = state.authStatus === 'authorized';
+      recomputeAuthState();
+      render();
+      if (!wasAuthorized && state.authStatus === 'authorized') {
+        await loadAllAdminData().catch(() => {});
+      }
+    })
+    .catch(() => {});
 
   // Safety timeout: never trap the admin panel on "Verifying session..." if Firebase Auth stalls
   const authReadyFallback = window.setTimeout(() => {
@@ -3759,31 +3763,41 @@ function bootAdmin(): void {
     }
   }, 2500);
 
-  onAuthStateChanged(
-    auth,
-    async (user) => {
-      window.clearTimeout(authReadyFallback);
-      state.user = user;
-      state.firebaseReady = true;
-      state.authError = null;
-      await pwCheckPromise;
+  try {
+    const adminAuth = getAdminAuth();
+    onAuthStateChanged(
+      adminAuth,
+      async (user) => {
+        window.clearTimeout(authReadyFallback);
+        state.user = user;
+        state.firebaseReady = true;
+        state.authError = null;
+        await pwCheckPromise;
 
-      const wasAuthorized = state.authStatus === 'authorized';
-      recomputeAuthState();
-      render();
+        const wasAuthorized = state.authStatus === 'authorized';
+        recomputeAuthState();
+        render();
 
-      if (!wasAuthorized && state.authStatus === 'authorized') {
-        await loadAllAdminData();
+        if (!wasAuthorized && state.authStatus === 'authorized') {
+          await loadAllAdminData().catch(() => {});
+        }
+      },
+      async () => {
+        window.clearTimeout(authReadyFallback);
+        state.firebaseReady = true;
+        await pwCheckPromise;
+        recomputeAuthState();
+        render();
       }
-    },
-    async () => {
-      window.clearTimeout(authReadyFallback);
-      state.firebaseReady = true;
-      await pwCheckPromise;
+    );
+  } catch {
+    window.clearTimeout(authReadyFallback);
+    state.firebaseReady = true;
+    void pwCheckPromise.then(() => {
       recomputeAuthState();
       render();
-    }
-  );
+    });
+  }
 }
 
 if (document.readyState === 'loading') {

@@ -606,7 +606,7 @@
       draw();
     }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-    reduceMQ.addEventListener('change', syncLoop);
+    onMQChange(reduceMQ, syncLoop);
     document.addEventListener('visibilitychange', syncLoop);
 
     rebuildAtlas();
@@ -629,7 +629,7 @@
         visible = entries[0].isIntersecting;
         sync();
       }).observe(el);
-      reduceMQ.addEventListener('change', sync);
+      onMQChange(reduceMQ, sync);
       document.addEventListener('visibilitychange', sync);
       sync();
     });
@@ -915,7 +915,7 @@
       if (!hovered) coastOut();
       scheduleAutoSpin();
     });
-    reduceMQ.addEventListener('change', scheduleAutoSpin);
+    onMQChange(reduceMQ, scheduleAutoSpin);
     document.addEventListener('visibilitychange', scheduleAutoSpin);
     scheduleAutoSpin();
   }
@@ -2033,7 +2033,7 @@
       syncAnim();
     });
 
-    reduceMQ.addEventListener('change', function () {
+    onMQChange(reduceMQ, function () {
       reduced = reduceMQ.matches;
       syncButtonState();
       syncAnim();

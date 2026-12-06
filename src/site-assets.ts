@@ -7,7 +7,7 @@ import {
   OperationType,
   testConnection,
   type SiteAssetId,
-} from './firebase';
+} from './firebase-core';
 import {
   BUILT_IN_PROJECT_IDS,
   isValidOptionalHttpUrl,
@@ -48,7 +48,7 @@ export const LANDING_IMAGE_SLOTS: readonly LandingImageSlotId[] = [
 
 export const PROJECTS_CACHE_KEY = 'portfolio-projects-v1';
 
-export const DEFAULT_PROFILE_SRC = 'bg.jpg';
+export const DEFAULT_PROFILE_SRC = '/bg.jpg';
 export const DEFAULT_FOOTER_STANDING_SRC = '/footer/bengaluru/prashant-standing.webp';
 
 const DEFAULT_FAVICON_SVG =
@@ -1314,9 +1314,13 @@ function hydrateFromCache(): void {
 }
 
 function bootSiteAssets(): void {
-  hydrateFromCache();
-  void testConnection();
-  void syncFromFirestore();
+  try {
+    hydrateFromCache();
+  } catch {
+    // Ignore non-fatal cache hydration issues
+  }
+  void testConnection().catch(() => {});
+  void syncFromFirestore().catch(() => {});
 
   window.addEventListener('storage', (event) => {
     if (event.key === CACHE_KEYS.profilePicture) {
