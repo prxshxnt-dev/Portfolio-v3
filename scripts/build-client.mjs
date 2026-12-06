@@ -7,7 +7,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 const outDir = path.join(rootDir, 'public-gen');
-const vendorGsapDir = path.join(rootDir, 'vendor', 'gsap');
 const distDir = path.join(rootDir, 'dist');
 
 const PREVIEW_SVGS = {
@@ -157,21 +156,7 @@ await esbuild.build({
   logLevel: 'info',
 });
 
-// 2. Copy GSAP + ScrollTrigger from node_modules into static vendor/gsap/
-const gsapNodeDir = path.join(rootDir, 'node_modules', 'gsap', 'dist');
-const gsapFiles = ['gsap.min.js', 'ScrollTrigger.min.js'];
-fs.mkdirSync(vendorGsapDir, { recursive: true });
-for (const file of gsapFiles) {
-  const srcFile = path.join(gsapNodeDir, file);
-  const dstFile = path.join(vendorGsapDir, file);
-  if (fs.existsSync(srcFile)) {
-    fs.copyFileSync(srcFile, dstFile);
-  } else if (!fs.existsSync(dstFile)) {
-    throw new Error(`Missing GSAP file: ${srcFile}`);
-  }
-}
-
-// 3. Generate static SVG preview assets and clean default favicon on disk
+// 2. Generate static SVG preview assets and clean default favicon on disk
 for (const [relPath, spec] of Object.entries(PREVIEW_SVGS)) {
   const fullPath = path.join(rootDir, relPath);
   fs.mkdirSync(path.dirname(fullPath), { recursive: true });
@@ -183,7 +168,7 @@ if (!fs.existsSync(iconPath)) {
   fs.writeFileSync(iconPath, DEFAULT_FAVICON_SVG, 'utf8');
 }
 
-// 4. Assemble clean static production output in dist/ (for Vercel & Netlify)
+// 3. Assemble clean static production output in dist/ (for Vercel & Netlify)
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distDir, { recursive: true });
 
@@ -192,6 +177,7 @@ const staticFiles = [
   'freelance.html',
   'world.html',
   'admin.html',
+  'animations.css',
   'animations.js',
   'footer-crowd.js',
   'footer-crowd.css',
@@ -211,9 +197,7 @@ for (const file of staticFiles) {
 
 const staticDirs = [
   '_next',
-  'scrollcraft',
   'footer',
-  'vendor',
   'public-gen',
   'assets',
 ];

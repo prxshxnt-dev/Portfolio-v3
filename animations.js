@@ -13,10 +13,6 @@
   var noReduceMQ = window.matchMedia('(prefers-reduced-motion: no-preference)');
   var mobileCoarseMQ = window.matchMedia('(max-width: 700px) and (pointer: coarse)');
 
-  function hasGsap() {
-    return typeof window.gsap !== 'undefined';
-  }
-
   function onMQChange(mq, fn) {
     if (!mq || typeof fn !== 'function') return;
     if (typeof mq.addEventListener === 'function') {
@@ -103,7 +99,7 @@
   }
 
   /* --------------------------------------------------------------------------
-     2. Hero Kinetic Display Title Intro (GSAP 3D letter + code-mark timeline)
+     2. Hero Kinetic Display Title Intro (Pure CSS keyframes + Vanilla JS)
      -------------------------------------------------------------------------- */
   function initHeroTitleIntro() {
     var title = document.querySelector('.hero-display-title');
@@ -112,159 +108,146 @@
 
     var letters = Array.from(title.querySelectorAll('.hero-letter'));
     var marks = Array.from(title.querySelectorAll('.hero-code-mark svg'));
-    var allTargets = letters.concat(marks);
+    var words = Array.from(title.querySelectorAll('.hero-word'));
+    var settleTimer = 0;
 
-    if (!hasGsap()) {
-      hero.dataset.heroIntro = 'done';
-      title.dataset.motion = 'settled';
-      return;
+    // Configure per-mark and per-letter CSS custom properties once
+    var maxEndMs = 950 + 140;
+    marks.forEach(function (svg, idx) {
+      svg.style.setProperty('--hero-mark-rot', idx === 0 ? '-45deg' : '45deg');
+      svg.style.setProperty('--hero-delay', (60 + idx * 80) + 'ms');
+    });
+
+    words.forEach(function (wordEl, wordIdx) {
+      var dir = wordIdx === 0 ? 1 : -1;
+      var wordLetters = Array.from(wordEl.querySelectorAll('.hero-letter'));
+      var count = wordLetters.length;
+      wordLetters.forEach(function (letterEl, i) {
+        var orderIdx = wordIdx === 0 ? i : count - 1 - i;
+        var delayMs = wordIdx * 100 + orderIdx * 35;
+        letterEl.dataset.heroDir = String(dir);
+        letterEl.style.setProperty('--hero-delay', delayMs + 'ms');
+        if (delayMs + 820 > maxEndMs) maxEndMs = delayMs + 820;
+      });
+    });
+
+    function clearSettleTimer() {
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = 0;
+      }
     }
 
-    var gsap = window.gsap;
-    var mm = gsap.matchMedia();
+    function settleImmediately() {
+      clearSettleTimer();
+      hero.dataset.heroIntro = 'done';
+      title.dataset.motion = 'settled';
+    }
 
-    mm.add(
-      {
-        animate: '(prefers-reduced-motion: no-preference)',
-        reduce: '(prefers-reduced-motion: reduce)',
-      },
-      function (ctx) {
-        if (ctx.conditions && ctx.conditions.reduce) {
-          hero.dataset.heroIntro = 'done';
-          title.dataset.motion = 'settled';
-          gsap.set(allTargets, { clearProps: 'transform,opacity,willChange' });
-          return;
-        }
+    function isVisibleEnough() {
+      var r = title.getBoundingClientRect();
+      if (r.height <= 0) return true;
+      return Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0) >= 0.4 * r.height;
+    }
 
-        var tl = gsap.timeline({
-          paused: true,
-          onStart: function () {
-            hero.dataset.heroIntro = 'pending';
-            title.dataset.motion = 'entering';
-            gsap.set(allTargets, { willChange: 'transform,opacity' });
-          },
-          onComplete: function () {
-            hero.dataset.heroIntro = 'done';
-            gsap.set(allTargets, { clearProps: 'transform,opacity,willChange' });
-            title.dataset.motion = 'settled';
-          },
-        });
+    var visible = isVisibleEnough();
 
-        tl.addLabel('tags', 0.06).addLabel('headline', 0);
+    function resetToReady() {
+      clearSettleTimer();
+      if (reduceMQ.matches) {
+        settleImmediately();
+        return;
+      }
+      hero.dataset.heroIntro = 'pending';
+      title.dataset.motion = 'ready';
+    }
 
-        tl.fromTo(
-          marks,
-          {
-            rotation: function (idx) { return idx === 0 ? -45 : 45; },
-            scale: 0.96,
-            opacity: 0,
-            transformOrigin: '50% 50%',
-          },
-          {
-            rotation: 0,
-            scale: 1,
-            opacity: 1,
-            duration: 0.95,
-            stagger: 0.08,
-            ease: 'power3.out',
-          },
-          'tags'
-        );
+    function playIntro() {
+      clearSettleTimer();
+      if (reduceMQ.matches) {
+        settleImmediately();
+        return;
+      }
+      hero.dataset.heroIntro = 'pending';
+      title.dataset.motion = 'ready';
+      // Force layout reflow so CSS keyframe animations replay cleanly
+      void title.offsetWidth;
+      title.dataset.introPlays = String(Number(title.dataset.introPlays || 0) + 1);
+      title.dataset.motion = 'entering';
+      settleTimer = window.setTimeout(function () {
+        settleTimer = 0;
+        hero.dataset.heroIntro = 'done';
+        title.dataset.motion = 'settled';
+      }, maxEndMs + 80);
+    }
 
-        title.querySelectorAll('.hero-word').forEach(function (wordEl, wordIdx) {
-          var dir = wordIdx === 0 ? 1 : -1;
-          tl.fromTo(
-            wordEl.querySelectorAll('.hero-letter'),
-            {
-              yPercent: 105 * dir,
-              rotationX: -80 * dir,
-              scaleY: 0.65,
-              opacity: 0,
-              transformOrigin: wordIdx === 0 ? '50% 100%' : '50% 0%',
-            },
-            {
-              yPercent: 0,
-              rotationX: 0,
-              scaleY: 1,
-              opacity: 1,
-              duration: 0.82,
-              stagger: { each: 0.035, from: wordIdx === 0 ? 'start' : 'end' },
-              ease: 'power3.out',
-            },
-            'headline+=' + (0.1 * wordIdx)
-          );
-        });
+    function onHeroReturn() {
+      if (reduceMQ.matches) {
+        settleImmediately();
+        return;
+      }
+      resetToReady();
+      visible = isVisibleEnough();
+      if (visible) playIntro();
+    }
 
-        function isVisibleEnough() {
-          var r = title.getBoundingClientRect();
-          if (r.height <= 0) return true;
-          return Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0) >= 0.4 * r.height;
-        }
+    function onPageShow(e) {
+      if (e.persisted) onHeroReturn();
+    }
 
-        var visible = isVisibleEnough();
-
-        function resetToReady() {
-          tl.pause(0);
-          hero.dataset.heroIntro = 'pending';
-          title.dataset.motion = 'ready';
-          gsap.set(allTargets, { opacity: 0, clearProps: 'willChange' });
-        }
-
-        function playIntro() {
-          resetToReady();
-          title.dataset.introPlays = String(Number(title.dataset.introPlays || 0) + 1);
-          tl.restart();
-        }
-
-        function onHeroReturn() {
-          resetToReady();
-          visible = isVisibleEnough();
-          if (visible) playIntro();
-        }
-
-        function onPageShow(e) {
-          if (e.persisted) onHeroReturn();
-        }
-
-        var io = new IntersectionObserver(
-          function (entries) {
-            var entry = entries[0];
-            if (!entry) return;
-            if (entry.isIntersecting) {
-              if (entry.intersectionRatio >= 0.4 && !visible) {
-                visible = true;
-                playIntro();
-              }
-            } else {
-              resetToReady();
-              visible = false;
+    var io = null;
+    if ('IntersectionObserver' in window) {
+      io = new IntersectionObserver(
+        function (entries) {
+          var entry = entries[0];
+          if (!entry) return;
+          if (reduceMQ.matches) {
+            settleImmediately();
+            return;
+          }
+          if (entry.isIntersecting) {
+            if (entry.intersectionRatio >= 0.4 && !visible) {
+              visible = true;
+              playIntro();
             }
-          },
-          { threshold: [0, 0.4] }
-        );
+          } else {
+            resetToReady();
+            visible = false;
+          }
+        },
+        { threshold: [0, 0.4] }
+      );
+      io.observe(title);
+    }
 
-        io.observe(title);
-        if (visible) {
+    onMQChange(reduceMQ, function () {
+      if (reduceMQ.matches) {
+        settleImmediately();
+      } else {
+        visible = isVisibleEnough();
+        if (visible) playIntro();
+      }
+    });
+
+    if (reduceMQ.matches) {
+      settleImmediately();
+    } else if (visible) {
+      playIntro();
+    } else {
+      resetToReady();
+    }
+
+    window.addEventListener(HERO_RETURN_EVENT, onHeroReturn);
+    window.addEventListener('pageshow', onPageShow);
+
+    // Safety fallback so hero letters can never remain hidden
+    if (letters.length || marks.length) {
+      window.addEventListener('load', function () {
+        if (hero.dataset.heroIntro === 'pending' && isVisibleEnough() && title.dataset.motion !== 'entering') {
           playIntro();
-        } else {
-          resetToReady();
         }
-
-        window.addEventListener(HERO_RETURN_EVENT, onHeroReturn);
-        window.addEventListener('pageshow', onPageShow);
-
-        return function () {
-          io.disconnect();
-          window.removeEventListener(HERO_RETURN_EVENT, onHeroReturn);
-          window.removeEventListener('pageshow', onPageShow);
-          tl.kill();
-          gsap.set(allTargets, { clearProps: 'transform,opacity,willChange' });
-          hero.dataset.heroIntro = 'done';
-          delete title.dataset.motion;
-        };
-      },
-      title
-    );
+      });
+    }
   }
 
   /* --------------------------------------------------------------------------
@@ -971,7 +954,8 @@
 
     var closeBtn = dialog.querySelector('.nav-panel-close');
     var panel = dialog.querySelector('.nav-panel');
-    var closeTl = null;
+    var activeAnims = [];
+    var closeTimers = [];
     var state = 'closed';
     var prevOverflow = '';
 
@@ -979,116 +963,164 @@
       document.body.style.overflow = prevOverflow;
     }
 
+    function cancelActiveMotion() {
+      activeAnims.forEach(function (a) {
+        try { a.cancel(); } catch (e) {}
+      });
+      activeAnims = [];
+      closeTimers.forEach(function (t) { clearTimeout(t); });
+      closeTimers = [];
+    }
+
+    function resetDialogStyles() {
+      dialog.style.removeProperty('transform');
+      dialog.style.removeProperty('opacity');
+      dialog.style.removeProperty('visibility');
+      dialog.style.removeProperty('transform-origin');
+      dialog.style.removeProperty('will-change');
+      dialog.style.setProperty('--nav-backdrop-opacity', '1');
+      dialog.querySelectorAll('.nav-menu-piece').forEach(function (el) {
+        el.style.removeProperty('transform');
+        el.style.removeProperty('opacity');
+        el.style.removeProperty('visibility');
+        el.style.removeProperty('will-change');
+      });
+    }
+
     function openDialog() {
       if (state !== 'closed') return;
-      if (closeTl) closeTl.kill();
-      var pieces = Array.from(dialog.querySelectorAll('.nav-menu-piece'));
-      if (hasGsap()) {
-        window.gsap.set([dialog].concat(pieces), { clearProps: 'transform,opacity,visibility,willChange' });
-        window.gsap.set(dialog, { '--nav-backdrop-opacity': 1 });
-      }
+      cancelActiveMotion();
+      resetDialogStyles();
       state = 'open';
-      dialog.dataset.motion = 'open';
+      dialog.dataset.motion = 'opening';
       prevOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
       dialog.showModal();
       trigger.setAttribute('aria-expanded', 'true');
       if (panel) panel.scrollTop = 0;
 
-      // Subtle, crisp entrance for the panel & pieces
-      if (hasGsap() && !reduceMQ.matches) {
+      // Pure CSS/WAAPI entrance from the trigger button corner
+      if (!reduceMQ.matches && typeof dialog.animate === 'function') {
         var trigRect = trigger.getBoundingClientRect();
         var dlgRect = dialog.getBoundingClientRect();
-        window.gsap.fromTo(
-          dialog,
+        var sx = Math.max(0.08, trigRect.width / Math.max(1, dlgRect.width));
+        var sy = Math.max(0.05, trigRect.height / Math.max(1, dlgRect.height));
+        var dx = trigRect.right - dlgRect.right;
+        var dy = trigRect.top - dlgRect.top;
+
+        dialog.style.transformOrigin = 'top right';
+        dialog.style.setProperty('--nav-backdrop-opacity', '0');
+        var anim = dialog.animate(
+          [
+            {
+              transform: 'translate3d(' + dx + 'px, ' + dy + 'px, 0) scale(' + sx + ', ' + sy + ')',
+              opacity: 0,
+            },
+            {
+              transform: 'translate3d(0, 0, 0) scale(1, 1)',
+              opacity: 1,
+            },
+          ],
           {
-            scaleX: Math.max(0.08, trigRect.width / Math.max(1, dlgRect.width)),
-            scaleY: Math.max(0.05, trigRect.height / Math.max(1, dlgRect.height)),
-            x: trigRect.right - dlgRect.right,
-            y: trigRect.top - dlgRect.top,
-            transformOrigin: 'top right',
-            autoAlpha: 0,
-            '--nav-backdrop-opacity': 0,
-          },
-          {
-            scaleX: 1,
-            scaleY: 1,
-            x: 0,
-            y: 0,
-            autoAlpha: 1,
-            '--nav-backdrop-opacity': 1,
-            duration: 0.42,
-            ease: 'power3.out',
-            clearProps: 'transform,opacity,visibility',
+            duration: 420,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'both',
           }
         );
+        activeAnims.push(anim);
+        requestAnimationFrame(function () {
+          dialog.style.setProperty('--nav-backdrop-opacity', '1');
+        });
+        anim.onfinish = function () {
+          dialog.dataset.motion = 'open';
+          resetDialogStyles();
+          try { anim.cancel(); } catch (e) {}
+        };
+      } else {
+        dialog.dataset.motion = 'open';
       }
     }
 
     function closeDialog(afterClose) {
       if (!dialog.open || state === 'closing') return;
-      if (closeTl) closeTl.kill();
+      cancelActiveMotion();
       state = 'closing';
       dialog.dataset.motion = 'closing';
 
       var finish = function () {
-        dialog.close();
+        cancelActiveMotion();
+        resetDialogStyles();
+        if (dialog.open) dialog.close();
         if (typeof afterClose === 'function') afterClose();
       };
 
-      if (reduceMQ.matches || !hasGsap()) {
+      if (reduceMQ.matches || typeof dialog.animate !== 'function') {
         finish();
         return;
       }
 
-      var gsap = window.gsap;
       var pieces = Array.from(dialog.querySelectorAll('.nav-menu-piece'));
       var dlgRect = dialog.getBoundingClientRect();
-      var fallDistances = pieces.map(function (el) {
-        return dlgRect.bottom - el.getBoundingClientRect().top + 80;
-      });
       var trigRect = trigger.getBoundingClientRect();
 
-      closeTl = gsap
-        .timeline({ onComplete: finish })
-        .set(pieces, { willChange: 'transform,opacity' }, 0.22)
-        .to(
-          pieces,
+      // Gravity-fall scatter for each menu character piece
+      var maxPieceEnd = 220;
+      pieces.forEach(function (el, idx) {
+        var fallY = dlgRect.bottom - el.getBoundingClientRect().top + 80;
+        var driftX = ((29 * idx) % 83) - 41;
+        var rot = ((37 * idx) % 97) - 48;
+        var staggerMs = ((idx * 53) % 180);
+        var delayMs = 140 + staggerMs;
+        var durMs = 640;
+        if (delayMs + durMs > maxPieceEnd) maxPieceEnd = delayMs + durMs;
+
+        el.style.willChange = 'transform, opacity';
+        var pAnim = el.animate(
+          [
+            { transform: 'translate3d(0, 0, 0) rotate(0deg)', opacity: 1, offset: 0 },
+            { transform: 'translate3d(' + (driftX * 0.7) + 'px, ' + (fallY * 0.65) + 'px, 0) rotate(' + (rot * 0.7) + 'deg)', opacity: 1, offset: 0.72 },
+            { transform: 'translate3d(' + driftX + 'px, ' + fallY + 'px, 0) rotate(' + rot + 'deg)', opacity: 0, offset: 1 },
+          ],
           {
-            y: function (idx) { return '+=' + fallDistances[idx]; },
-            x: function (idx) { return '+=' + (((29 * idx) % 83) - 41); },
-            rotation: function (idx) { return ((37 * idx) % 97) - 48; },
-            duration: 0.7,
-            stagger: { amount: 0.18, from: 'random' },
-            ease: 'power2.in',
-          },
-          0.22
-        )
-        .to(
-          pieces,
-          {
-            autoAlpha: 0,
-            duration: 0.16,
-            stagger: { amount: 0.18 },
-            ease: 'power1.in',
-          },
-          0.76
-        )
-        .to(
-          dialog,
-          {
-            scaleX: trigRect ? trigRect.width / dlgRect.width : 0.06,
-            scaleY: trigRect ? trigRect.height / dlgRect.height : 0.04,
-            x: trigRect ? trigRect.right - dlgRect.right : 0,
-            y: trigRect ? trigRect.top - dlgRect.top : -16,
-            transformOrigin: 'top right',
-            autoAlpha: 0,
-            '--nav-backdrop-opacity': 0,
-            duration: 0.46,
-            ease: 'power3.inOut',
-          },
-          '+=0.12'
+            delay: delayMs,
+            duration: durMs,
+            easing: 'cubic-bezier(0.55, 0.055, 0.675, 0.19)',
+            fill: 'forwards',
+          }
         );
+        activeAnims.push(pAnim);
+      });
+
+      // Collapse dialog smoothly back toward trigger corner
+      var collapseDelay = Math.max(520, maxPieceEnd - 120);
+      var tCollapse = window.setTimeout(function () {
+        var sx = trigRect ? Math.max(0.06, trigRect.width / Math.max(1, dlgRect.width)) : 0.06;
+        var sy = trigRect ? Math.max(0.04, trigRect.height / Math.max(1, dlgRect.height)) : 0.04;
+        var dx = trigRect ? trigRect.right - dlgRect.right : 0;
+        var dy = trigRect ? trigRect.top - dlgRect.top : -16;
+
+        dialog.style.transformOrigin = 'top right';
+        dialog.style.setProperty('--nav-backdrop-opacity', '0');
+
+        var dAnim = dialog.animate(
+          [
+            { transform: 'translate3d(0, 0, 0) scale(1, 1)', opacity: 1 },
+            { transform: 'translate3d(' + dx + 'px, ' + dy + 'px, 0) scale(' + sx + ', ' + sy + ')', opacity: 0 },
+          ],
+          {
+            duration: 420,
+            easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+            fill: 'forwards',
+          }
+        );
+        activeAnims.push(dAnim);
+        dAnim.onfinish = finish;
+      }, collapseDelay);
+      closeTimers.push(tCollapse);
+
+      // Guaranteed fallback timer so dialog always closes
+      var tGuard = window.setTimeout(finish, collapseDelay + 560);
+      closeTimers.push(tGuard);
     }
 
     trigger.addEventListener('click', openDialog);
@@ -1100,7 +1132,8 @@
     });
 
     dialog.addEventListener('close', function () {
-      if (closeTl) closeTl.kill();
+      cancelActiveMotion();
+      resetDialogStyles();
       state = 'closed';
       delete dialog.dataset.motion;
       trigger.setAttribute('aria-expanded', 'false');
@@ -1169,7 +1202,7 @@
   }
 
   /* --------------------------------------------------------------------------
-     7. Section Fade-In Reveals (exact WAAPI section fade + ScrollCraft mount)
+     7. Section Scroll Reveals & Native Scroll-Flow Progress (Pure CSS + JS)
      -------------------------------------------------------------------------- */
   function initSectionReveals() {
     var root = document.querySelector('.portfolio') || document.querySelector('.freelance-page');
@@ -1182,69 +1215,79 @@
       )
     );
     var done = new WeakSet();
-    var running = new Map();
     var io = null;
+
+    function revealEl(el, instant) {
+      if (done.has(el)) return;
+      done.add(el);
+      if (io) io.unobserve(el);
+      if (instant || reduceMQ.matches || el.contains(document.activeElement)) {
+        el.dataset.animReveal = 'done';
+        el.dataset.textReveal = 'done';
+        return;
+      }
+      el.dataset.animReveal = 'visible';
+      el.dataset.textReveal = 'playing';
+      window.setTimeout(function () {
+        if (el.dataset.animReveal === 'visible') {
+          el.dataset.animReveal = 'done';
+          el.dataset.textReveal = 'done';
+        }
+      }, 950);
+    }
+
+    function revealVisibleTargets(instant) {
+      var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      targets.forEach(function (el) {
+        if (done.has(el)) return;
+        var rect = el.getBoundingClientRect();
+        if (rect.top < vh + 64 && rect.bottom > -64) {
+          revealEl(el, instant);
+        }
+      });
+    }
 
     function setup() {
       if (io) io.disconnect();
-      running.forEach(function (a) { a.cancel(); });
-      running.clear();
-      targets.forEach(function (el) { el.style.removeProperty('opacity'); });
       root.dataset.textMotion = reduceMQ.matches ? 'static' : 'section-fade';
 
-      if (reduceMQ.matches) return;
+      if (reduceMQ.matches) {
+        targets.forEach(function (el) {
+          done.add(el);
+          el.dataset.animReveal = 'done';
+          el.dataset.textReveal = 'done';
+        });
+        return;
+      }
 
-      io = new IntersectionObserver(
-        function (entries) {
-          entries.forEach(function (entry) {
-            var el = entry.target;
-            if (!entry.isIntersecting || done.has(el)) return;
-            done.add(el);
-            io.unobserve(el);
-            if (el.contains(document.activeElement)) {
-              el.style.removeProperty('opacity');
-              el.dataset.textReveal = 'done';
-              return;
-            }
-            el.dataset.textReveal = 'playing';
-            var anim = el.animate([{ opacity: 0 }, { opacity: 1 }], {
-              duration: 1400,
-              easing: 'cubic-bezier(.33,0,.2,1)',
-              fill: 'both',
+      if ('IntersectionObserver' in window) {
+        io = new IntersectionObserver(
+          function (entries) {
+            entries.forEach(function (entry) {
+              if (!entry.isIntersecting) return;
+              revealEl(entry.target, false);
             });
-            running.set(el, anim);
-            anim.onfinish = function () {
-              running.delete(el);
-              el.style.removeProperty('opacity');
-              el.dataset.textReveal = 'done';
-              anim.cancel();
-            };
-          });
-        },
-        { threshold: 0, rootMargin: '0px 0px 48px 0px' }
-      );
+          },
+          { threshold: 0.01, rootMargin: '0px 0px 64px 0px' }
+        );
+      }
 
+      var vh = window.innerHeight || document.documentElement.clientHeight || 800;
       targets.forEach(function (el) {
         if (done.has(el)) return;
-        if (el.getBoundingClientRect().top < window.innerHeight) {
-          done.add(el);
-          el.dataset.textReveal = 'done';
+        if (el.getBoundingClientRect().top < vh) {
+          revealEl(el, true);
           return;
         }
-        el.style.opacity = '0';
-        io.observe(el);
+        el.dataset.animReveal = 'hidden';
+        if (io) io.observe(el);
       });
     }
 
     root.addEventListener('focusin', function (e) {
-      running.forEach(function (anim, el) {
-        if (e.target instanceof Node && el.contains(e.target)) anim.finish();
-      });
       targets.forEach(function (el) {
         if (e.target instanceof Node && el.contains(e.target)) {
-          el.style.removeProperty('opacity');
-          done.add(el);
-          if (io) io.unobserve(el);
+          revealEl(el, true);
         }
       });
     });
@@ -1252,32 +1295,42 @@
     onMQChange(reduceMQ, setup);
     setup();
 
-    function revealVisibleTargets() {
-      if (reduceMQ.matches) return;
-      targets.forEach(function (el) {
-        if (done.has(el)) return;
+    // Native scroll-flow progress tracker for [data-sc-act="flow"] sections
+    var flowActs = Array.from(root.querySelectorAll('[data-sc-act="flow"]'));
+    var scrollTicking = false;
+
+    function updateScrollFlow() {
+      scrollTicking = false;
+      var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      for (var i = 0; i < flowActs.length; i++) {
+        var el = flowActs[i];
         var rect = el.getBoundingClientRect();
-        if (rect.top < window.innerHeight + 48 && rect.bottom > -48) {
-          done.add(el);
-          if (io) io.unobserve(el);
-          el.style.removeProperty('opacity');
-          el.dataset.textReveal = 'done';
-        }
-      });
+        var total = Math.max(1, rect.height + vh);
+        var p = Math.max(0, Math.min(1, (vh - rect.top) / total));
+        el.style.setProperty('--sc-p', p.toFixed(4));
+      }
+      revealVisibleTargets(false);
     }
 
-    window.addEventListener('load', revealVisibleTargets);
-    window.addEventListener('pageshow', revealVisibleTargets);
-
-    // Mount ScrollCraft flow runtime if present
-    if (window.ScrollCraft && typeof window.ScrollCraft.mount === 'function') {
-      var sc = window.ScrollCraft.mount(root);
-      var ro = new ResizeObserver(function () { sc.layout(); });
-      root.querySelectorAll('.measure-content').forEach(function (el) { ro.observe(el); });
-      onMQChange(reduceMQ, function () { sc.layout(); });
-      window.addEventListener('load', function () { sc.layout(); });
-      window.addEventListener('pageshow', function () { sc.layout(); });
+    function scheduleScrollFlow() {
+      if (!scrollTicking) {
+        scrollTicking = true;
+        requestAnimationFrame(updateScrollFlow);
+      }
     }
+
+    document.documentElement.classList.add('sc-ready');
+    window.addEventListener('scroll', scheduleScrollFlow, { passive: true });
+    window.addEventListener('resize', scheduleScrollFlow, { passive: true });
+    window.addEventListener('load', function () {
+      revealVisibleTargets(false);
+      updateScrollFlow();
+    });
+    window.addEventListener('pageshow', function () {
+      revealVisibleTargets(true);
+      updateScrollFlow();
+    });
+    updateScrollFlow();
   }
 
   /* --------------------------------------------------------------------------
@@ -1351,11 +1404,14 @@
       panel.hidden = false;
 
       activeStudy.querySelectorAll('details').forEach(function (d) { d.open = true; });
-      if (!same && hasGsap() && !reduceMQ.matches) {
-        window.gsap.fromTo(
-          activeStudy,
-          { opacity: 0, y: 18 },
-          { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out', clearProps: 'transform,opacity' }
+      if (!same && !reduceMQ.matches) {
+        activeStudy.classList.remove('is-entering');
+        void activeStudy.offsetWidth;
+        activeStudy.classList.add('is-entering');
+        activeStudy.addEventListener(
+          'animationend',
+          function () { activeStudy.classList.remove('is-entering'); },
+          { once: true }
         );
       }
 
@@ -2240,21 +2296,7 @@
     }
   }
 
-  function refreshScrollTriggerSafe() {
-    try {
-      if (hasGsap() && window.ScrollTrigger && typeof window.ScrollTrigger.refresh === 'function') {
-        window.ScrollTrigger.refresh();
-      }
-    } catch (e) {}
-  }
-
   function boot() {
-    try {
-      if (hasGsap() && typeof window.ScrollTrigger !== 'undefined') {
-        window.gsap.registerPlugin(window.ScrollTrigger);
-      }
-    } catch (e) {}
-
     safeInit('initSectionNavigation', initSectionNavigation);
     safeInit('initHeroTitleIntro', initHeroTitleIntro);
     safeInit('initGlyphBackground', initGlyphBackground);
@@ -2269,11 +2311,6 @@
     safeInit('initContact', initContact);
     safeInit('initFooterCrowd', initFooterCrowd);
     safeInit('initDemoDeck', initDemoDeck);
-
-    window.addEventListener('load', refreshScrollTriggerSafe);
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(refreshScrollTriggerSafe);
-    }
   }
 
   if (document.readyState === 'loading') {
