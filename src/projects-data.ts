@@ -25,10 +25,8 @@ export interface ProjectsIndexState {
 }
 
 export const BUILT_IN_PROJECT_IDS = [
-  'jaks-case-study',
-  'smartops',
-  'resumelens',
-  'cris',
+  'swarr',
+  'skyhub',
 ] as const;
 
 export const PROJECT_CONSTRAINTS = {
@@ -58,99 +56,41 @@ const FORBIDDEN_IDS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export const DEFAULT_PROJECTS: readonly PortfolioProject[] = [
   {
-    id: 'jaks-case-study',
-    title: 'Workflow Automation',
-    category: 'JAKS & Associates · Professional case study',
+    id: 'swarr',
+    title: 'Swarr',
+    category: 'Android music client',
     summary:
-      'From a recurring manual task to a deployed web application. I handled the project end to end, from gathering requirements and finding a solution to implementation and deployment.',
+      'Swarr is an independently branded Android music client built on an upstream open-source codebase.',
     details:
-      'A recurring internal workflow required hours of repetitive manual work each month. I gathered requirements, designed and built a reliable Python & Django web application backed by MySQL, and deployed it on a Hostinger VPS.\n\nThe team moved from ~60 hours/month of manual processing to a workflow completed in ~10 minutes.',
-    stack: ['Python', 'Django', 'MySQL', 'Hostinger VPS'],
-    outcome: 'Reduced monthly effort from ~60 hours to ~10 minutes',
-    liveUrl: '',
+      'Swarr is an independently branded Android music client built on an upstream open-source codebase. This repository contains the complete Android project: application code, shared modules, playback and lyrics components, provider integrations, build configuration, and project documentation.',
+    stack: ['Kotlin'],
+    outcome: '',
+    liveUrl: 'https://swarr-website.sachit1751.workers.dev',
+    sourceUrl: 'https://github.com/prxshxnt-dev/Swarr',
+    demoUrl: '',
+    thumbnailUrl: '/assets/previews/swarr-preview.jpg',
+    thumbnailFileName: 'swarr-preview.jpg',
+    projectFileUrl: '',
+    projectFileName: '',
+    projectFileSize: 0,
+    isBuiltIn: true,
+    updatedAtMs: 0,
+  },
+  {
+    id: 'skyhub',
+    title: 'SkyHub',
+    category: 'Android customization platform',
+    summary:
+      'Erroxx is a modern and feature-rich platform created for Android enthusiasts, developers, and customization lovers who want everything organized in one place.',
+    details:
+      'Erroxx is a modern and feature-rich platform created for Android enthusiasts, developers, and customization lovers who want everything organized in one place. Designed with a clean and visually appealing interface, the website focuses on providing a smooth and fast browsing experience while maintaining a premium aesthetic. Whether you are looking for custom ROMs, rooting resources, modules, guides, tweaks, or useful Android-related content, Erroxx aims to simplify access to everything through an easy-to-navigate layout.\n\nThe platform is built to support users who enjoy exploring the full potential of their devices. From performance optimization and personalization to software modifications and advanced Android tools, Erroxx delivers content in a structured and user-friendly manner. Every section is carefully designed to make discovering resources effortless while ensuring that users can quickly find the files, guides, or information they need without unnecessary clutter.\n\nErroxx also focuses heavily on modern web design and responsiveness, ensuring the site works smoothly across desktops, tablets, and mobile devices. The combination of minimalistic UI elements, smooth transitions, and optimized performance creates an immersive experience that feels both professional and futuristic. The platform continuously evolves with new updates, resources, and improvements to provide users with the best possible experience.\n\nMore than just a website, Erroxx represents a growing community-driven hub where technology, creativity, and customization come together. It is a destination for users who enjoy pushing boundaries, experimenting with Android modifications, and staying updated with the latest developments in the custom Android ecosystem.',
+    stack: [],
+    outcome: '',
+    liveUrl: 'https://erroxx.netlify.app/',
     sourceUrl: '',
     demoUrl: '',
-    thumbnailUrl: '',
-    thumbnailFileName: '',
-    projectFileUrl: '',
-    projectFileName: '',
-    projectFileSize: 0,
-    isBuiltIn: true,
-    updatedAtMs: 0,
-  },
-  {
-    id: 'smartops',
-    title: 'SmartOps',
-    category: 'Dual-engine AI workspace',
-    summary:
-      'A multi-workspace AI platform using LangGraph state routing for deterministic CSV analysis and semantic PDF retrieval.',
-    details:
-      'A unified, session-isolated workspace that intelligently orchestrates queries between a Pandas-driven calculation sandbox and an unstructured PDF semantic search pipeline. Features stateful multi-session memory to prevent data leakage, automatic token-safe summarization, and a containerized FastAPI backend deployed via Docker and Render, alongside a Next.js 14 frontend.\n\nSession isolation: parallel isolated document workspaces without data leakage.\n\nDeployment: Vercel frontend, Docker and Render backend, Qdrant Cloud.',
-    stack: [
-      'FastAPI',
-      'Next.js 14',
-      'TypeScript',
-      'LangGraph',
-      'Qdrant',
-      'Pandas',
-      'Gemini API',
-      'Docker',
-    ],
-    outcome: '',
-    liveUrl: 'https://smart-ops-eight.vercel.app/',
-    sourceUrl: 'https://github.com/prxshxnt-dev/SmartOps',
-    demoUrl: '',
-    thumbnailUrl: '/assets/previews/smartops-screenshot.svg',
-    thumbnailFileName: 'smartops-screenshot.svg',
-    projectFileUrl: '',
-    projectFileName: '',
-    projectFileSize: 0,
-    isBuiltIn: true,
-    updatedAtMs: 0,
-  },
-  {
-    id: 'resumelens',
-    title: 'ResumeLens',
-    category: 'Semantic recruitment',
-    summary:
-      'An AI-powered placement platform for automated resume coaching and smart candidate matching',
-    details:
-      "ResumeLens is an AI-powered recruitment platform that revolutionizes university placements using semantic vector matching and generative AI coaching. Built with Django, ChromaDB, and Google Gemini, it provides students with actionable resume feedback while equipping recruiters with a powerful 'Chat with Resume' RAG interface to instantly discover top talent.\n\nScreening time reduced from hours to under 30 seconds.",
-    stack: [
-      'Python',
-      'Django',
-      'Gemini API',
-      'RAG',
-      'Sentence Transformers',
-      'ChromaDB',
-    ],
-    outcome: '40% reduction in token usage',
-    liveUrl: '',
-    sourceUrl: 'https://github.com/prxshxnt-dev/ResumeLens',
-    demoUrl: 'https://www.loom.com/share/edaf4624a1364f6f98a20c7f1ce7cb69',
-    thumbnailUrl: '/assets/previews/resumelens-screenshot.svg',
-    thumbnailFileName: 'resumelens-screenshot.svg',
-    projectFileUrl: '',
-    projectFileName: '',
-    projectFileSize: 0,
-    isBuiltIn: true,
-    updatedAtMs: 0,
-  },
-  {
-    id: 'cris',
-    title: 'CRIS',
-    category: 'Predictive analytics',
-    summary: 'Customer Retention Intelligence System for predicting churn.',
-    details:
-      'An end-to-end predictive analytics engine that identifies at-risk customers using Random Forest classification. By implementing SMOTE to handle class imbalance and fine-tuning decision thresholds, the system delivers a 94% accuracy rate, allowing businesses to execute proactive retention strategies before churn occurs.\n\nSupports proactive customer retention strategies.',
-    stack: ['Python', 'Pandas', 'Scikit-learn', 'Random Forest', 'SMOTE', 'Streamlit'],
-    outcome: '79% recall for high-risk customer detection',
-    liveUrl: '',
-    sourceUrl:
-      'https://github.com/prxshxnt-dev/Customer-Retention-Intelligence-System',
-    demoUrl: '',
-    thumbnailUrl: '/assets/previews/cris-screenshot.svg',
-    thumbnailFileName: 'cris-screenshot.svg',
+    thumbnailUrl: '/assets/previews/skyhub-preview.jpg',
+    thumbnailFileName: 'skyhub-preview.jpg',
     projectFileUrl: '',
     projectFileName: '',
     projectFileSize: 0,
@@ -343,13 +283,20 @@ export function resolveMergedProjects(params: {
     chosenIndex = srvIndex || fsIndex || null;
   }
 
-  const activeIds = chosenIndex
-    ? chosenIndex.projectIds.filter((id) => isValidProjectId(id))
-    : [...BUILT_IN_PROJECT_IDS];
-
   const deletedDefaultIds = chosenIndex
     ? chosenIndex.deletedDefaultIds.filter((id) => isBuiltInProjectId(id))
     : [];
+
+  let activeIds: string[];
+  if (chosenIndex) {
+    const baseIds = chosenIndex.projectIds.filter((id) => isValidProjectId(id));
+    const missingNewBuiltIns = BUILT_IN_PROJECT_IDS.filter(
+      (id) => !baseIds.includes(id) && !deletedDefaultIds.includes(id)
+    );
+    activeIds = [...missingNewBuiltIns, ...baseIds];
+  } else {
+    activeIds = [...BUILT_IN_PROJECT_IDS];
+  }
 
   const resolved: PortfolioProject[] = [];
   let hasCustomOverrides = Boolean(chosenIndex);

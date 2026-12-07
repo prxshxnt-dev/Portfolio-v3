@@ -46,7 +46,7 @@ export const LANDING_IMAGE_SLOTS: readonly LandingImageSlotId[] = [
   'landingImage3',
 ];
 
-export const PROJECTS_CACHE_KEY = 'portfolio-projects-v1';
+export const PROJECTS_CACHE_KEY = 'portfolio-projects-v2';
 
 export const DEFAULT_PROFILE_SRC = '/bg.jpg';
 export const DEFAULT_FOOTER_STANDING_SRC = '/footer/bengaluru/prashant-standing.webp';
@@ -957,10 +957,8 @@ export function applyProjectsToDom(projects: PortfolioProject[]): void {
 
   // Ensure built-in articles have data-study-id tagged
   const legacySelectors: Record<string, string> = {
-    'jaks-case-study': '.jaks-case-study',
-    smartops: '.smartops-act',
-    resumelens: '.study-resumelens',
-    cris: '.study-cris',
+    swarr: '.study-swarr',
+    skyhub: '.study-skyhub',
   };
   Object.entries(legacySelectors).forEach(([id, sel]) => {
     const el = studiesHost.querySelector<HTMLElement>(sel);

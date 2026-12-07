@@ -78,7 +78,7 @@ const ADMIN_SESSION_SECRET =
 const SESSION_COOKIE_NAME = 'portfolio_admin_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
-const BUILT_IN_PROJECT_IDS = ['jaks-case-study', 'smartops', 'resumelens', 'cris'];
+const BUILT_IN_PROJECT_IDS = ['swarr', 'skyhub'];
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const SERVER_ASSET_RULES = {

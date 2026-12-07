@@ -140,3 +140,17 @@
     transition: none !important;
   }
 }
+
+/* 6. Balanced 2-stop roadmap layout on desktop */
+@media (min-width: 1001px) {
+  .journey-roadmap.journey-roadmap--two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 920px;
+    gap: 56px;
+  }
+
+  .journey-roadmap.journey-roadmap--two .journey-badge {
+    padding-top: 28px;
+  }
+}
+

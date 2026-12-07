@@ -1358,10 +1358,8 @@
     function tagBuiltInStudies() {
       if (!panel) return;
       var legacy = {
-        'jaks-case-study': panel.querySelector('.jaks-case-study'),
-        smartops: panel.querySelector('.smartops-act'),
-        resumelens: panel.querySelector('.study-resumelens'),
-        cris: panel.querySelector('.study-cris'),
+        swarr: panel.querySelector('.study-swarr'),
+        skyhub: panel.querySelector('.study-skyhub'),
       };
       Object.keys(legacy).forEach(function (id) {
         if (legacy[id] && !legacy[id].dataset.studyId) {

@@ -109,7 +109,7 @@ const CACHE_KEYS: Record<SiteAssetId, string> = {
   landingImage2: 'portfolio-asset-landingImage2',
   landingImage3: 'portfolio-asset-landingImage3',
 };
-const PROJECTS_CACHE_KEY = 'portfolio-projects-v1';
+const PROJECTS_CACHE_KEY = 'portfolio-projects-v2';
 
 interface SavedAssetState {
   dataUrl: string;
